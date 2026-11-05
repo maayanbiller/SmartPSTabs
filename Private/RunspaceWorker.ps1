@@ -33,7 +33,16 @@ function Apply-SmartPSTabsInstantStyling {
     }
     if ([string]::IsNullOrWhiteSpace($cleanFolder)) { $cleanFolder = "Workspace" }
 
-    $title = "Terminal: $cleanFolder"
+    # Glyphs using ConvertFromUtf32 for PS 5.1 runtime safety
+    $gAgent = [char]::ConvertFromUtf32(0x1F916) # Robot
+    $gGit   = [char]::ConvertFromUtf32(0x1F33F) # Branch
+    $gAudio = [char]::ConvertFromUtf32(0x1F3A7) # Headphone
+    $gPy    = [char]::ConvertFromUtf32(0x1F40D) # Snake
+    $gNode  = [char]::ConvertFromUtf32(0x1F4E6) # Package
+    $gDev   = [char]::ConvertFromUtf32(0x26A1)  # Voltage
+    $gBox   = [char]::ConvertFromUtf32(0x1F4C2) # Folder
+
+    $title = "$gDev DEV: $cleanFolder"
     $color = "#61AFEF"
     $icon = "terminal"
 
@@ -49,25 +58,29 @@ function Apply-SmartPSTabsInstantStyling {
     } catch { }
 
     if ($isAgent) {
-        $title = "AGY: $cleanFolder"
-        $color = "#BD93F9"
+        $title = "$gAgent AGY: $cleanFolder"
+        $color = "#BD93F9" # Cosmic Violet
         $icon = "antigravity"
     } elseif ($isAudio) {
-        $title = "DSP: $cleanFolder"
-        $color = "#00E5FF"
+        $title = "$gAudio DSP: $cleanFolder"
+        $color = "#00E5FF" # Cyan Neon
         $icon = "code"
     } elseif ($gitBranch) {
-        $title = "Git ($gitBranch): $cleanFolder"
-        $color = "#F05032"
+        $title = "$gGit GIT: $cleanFolder ($gitBranch)"
+        $color = "#F05032" # Flame Orange
         $icon = "git"
     } elseif (Test-Path -LiteralPath (Join-Path $loc "package.json")) {
-        $title = "Node: $cleanFolder"
-        $color = "#50FA7B"
+        $title = "$gNode NODE: $cleanFolder"
+        $color = "#50FA7B" # Mint Runtime
         $icon = "code"
     } elseif ((Test-Path -LiteralPath (Join-Path $loc "pyproject.toml")) -or (Test-Path -LiteralPath (Join-Path $loc "requirements.txt"))) {
-        $title = "Py: $cleanFolder"
-        $color = "#F1FA8C"
+        $title = "$gPy PY: $cleanFolder"
+        $color = "#F1FA8C" # Solar Gold
         $icon = "python"
+    } elseif ($cleanFolder -match '(?i)(temp|scratch|sandbox|box|test)') {
+        $title = "$gBox BOX: $cleanFolder"
+        $color = "#64748B" # Ghost Slate
+        $icon = "terminal"
     }
 
     $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $icon
@@ -178,9 +191,8 @@ function Start-SmartPSTabsBackgroundUpdate {
         $global:SmartPSTabs_PowerShellInstance = $ps
         $global:SmartPSTabs_AsyncResult = $ps.BeginInvoke()
 
-        # Set provisional title and CWD immediately with busy spinner while AI query runs
-        $provTitle = if ($gitInfo -match 'branch:\s*(.+)$') { "$folderName ($($Matches[1].Trim()))" } else { $folderName }
-        Apply-TerminalTabUI -Title $provTitle -CwdPath $loc -ShowBusy
+        # Tab is already instantly styled with local heuristics; keep it clean and clear any spinner
+        Apply-SmartPSTabsInstantStyling
 
         if ($config.Debug) {
             Write-Verbose "[SmartPSTabs] Background AI task spawned ($Reason)"
@@ -222,8 +234,12 @@ function Update-SmartPSTabsUIFromBackground {
                 # Resolve physical icon path (.ico / .png)
                 $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $data.IconPath
 
+                # Format final title with crisp glyph
+                $finalTitle = Format-SmartPSTabsTitleWithGlyph -Title $data.TabName -IconIdentifier $data.IconPath
+                $data.TabName = $finalTitle
+
                 # Store current state globally for prompt hook reassertion
-                $global:SmartPSTabs_CurrentTitle = $data.TabName
+                $global:SmartPSTabs_CurrentTitle = $finalTitle
                 $global:SmartPSTabs_CurrentColor = $data.Color
                 $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
 
@@ -231,14 +247,8 @@ function Update-SmartPSTabsUIFromBackground {
                 if (-not $loc) { $loc = (Get-Location).Path }
 
                 # Apply Windows Terminal ANSI Escape Sequences (OSC 0/2, OSC 9;9, OSC 4 slot 264)
-                # Dismisses the loading circle so the custom styling is clean and visible
-                Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
-
-                # Sync Windows Terminal profile icon if configured
-                $config = Get-SmartPSTabsConfigInternal
-                if ($config.SyncTerminalSettings) {
-                    $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
-                }
+                # Guarantees progress ring is cleared (OSC 9;4;0;0)
+                Apply-TerminalTabUI -Title $finalTitle -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
 
                 # Record last successful state
                 $global:SmartPSTabs_LastResult = @{

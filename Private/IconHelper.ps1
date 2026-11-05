@@ -1,10 +1,80 @@
-﻿<#
+<#
 .SYNOPSIS
     Icon resolution and Windows Terminal profile sync helper functions.
 .DESCRIPTION
     Provides clean local icon discovery and hardened, atomic profile icon synchronization
     for Windows Terminal without risking settings.json corruption or race conditions.
 #>
+
+function Get-SmartPSTabsGlyph {
+    <#
+    .SYNOPSIS
+        Maps activity keywords, domain tags, or icon identifiers to crisp Unicode emojis/glyphs
+        rendered natively by Windows Terminal's DirectWrite engine.
+    #>
+    param(
+        [string]$Identifier,
+        [string]$Context = ""
+    )
+
+    $combined = "$Identifier $Context".ToLower()
+
+    if ($combined -match '\b(agy|antigravity|agent|bot|ai|gemini|claude)\b') {
+        return [char]::ConvertFromUtf32(0x1F916) # Robot (Agent / agy)
+    }
+    if ($combined -match '\b(git|branch|commit|merge|rebase|pr|repo)\b') {
+        return [char]::ConvertFromUtf32(0x1F33F) # Branch / Herb (Git)
+    }
+    if ($combined -match '\b(synth|dsp|vst|audio|sound|midi|plugin|pedal|oscillator|filter)\b') {
+        return [char]::ConvertFromUtf32(0x1F3A7) # Headphone (Audio / DSP)
+    }
+    if ($combined -match '\b(py|python|pip|conda|torch|pandas|jupyter)\b') {
+        return [char]::ConvertFromUtf32(0x1F40D) # Snake (Python)
+    }
+    if ($combined -match '\b(node|npm|npx|yarn|pnpm|bun|vite|react|web|server|pkg)\b') {
+        return [char]::ConvertFromUtf32(0x1F4E6) # Package (Node / Web)
+    }
+    if ($combined -match '\b(err|error|fail|crash|alert|crimson)\b') {
+        return [char]::ConvertFromUtf32(0x1F6A8) # Alert (Error / Exit Failure)
+    }
+    if ($combined -match '\b(scratch|temp|sandbox|box|doc|documents|folder|dir)\b') {
+        return [char]::ConvertFromUtf32(0x1F4C2) # Folder (Scratch / Temp)
+    }
+    if ($combined -match '\b(code|build|rust|c\+\+|c#|dotnet|java|go|dev)\b') {
+        return [char]::ConvertFromUtf32(0x26A1)  # Voltage / Code
+    }
+
+    return [char]::ConvertFromUtf32(0x26A1)      # Default Voltage
+}
+
+function Format-SmartPSTabsTitleWithGlyph {
+    <#
+    .SYNOPSIS
+        Formats a tab title with its semantic glyph prefix while preserving brevity.
+    #>
+    param(
+        [string]$Title,
+        [string]$Glyph = "",
+        [string]$IconIdentifier = ""
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Title)) {
+        return ""
+    }
+
+    $cleanTitle = $Title.Trim()
+
+    # Check if title already starts with an emoji / glyph
+    if ($cleanTitle -match '^[\uD800-\uDBFF][\uDC00-\uDFFF]' -or $cleanTitle -match '^[\u2600-\u27BF]') {
+        return $cleanTitle
+    }
+
+    if (-not $Glyph) {
+        $Glyph = Get-SmartPSTabsGlyph -Identifier $IconIdentifier -Context $cleanTitle
+    }
+
+    return "$Glyph $cleanTitle"
+}
 
 function Get-SmartPSTabsIconsDirectory {
     <#

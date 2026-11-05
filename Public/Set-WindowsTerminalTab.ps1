@@ -42,7 +42,9 @@ function Set-WindowsTerminalTab {
     }
 
     if (-not [string]::IsNullOrEmpty($Title)) {
-        $global:SmartPSTabs_CurrentTitle = $Title
+        $finalTitle = Format-SmartPSTabsTitleWithGlyph -Title $Title -IconIdentifier $Icon
+        $Title = $finalTitle
+        $global:SmartPSTabs_CurrentTitle = $finalTitle
         if (-not $Unpin) {
             $global:SmartPSTabs_TitlePinned = $true
         }

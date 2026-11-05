@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Forces an immediate dynamic update of the current Windows Terminal tab.
 
@@ -45,17 +45,15 @@ function Invoke-SmartPSTabsUpdate {
 
         $data = & $worker $config.Provider $config.ApiKey $config.Model $loc $folderName $gitInfo $recentCmds $lastCmd $iconsDir
         if ($data.Success) {
+            $finalTitle = Format-SmartPSTabsTitleWithGlyph -Title $data.TabName -IconIdentifier $data.IconPath
+            $data.TabName = $finalTitle
             $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $data.IconPath
 
-            $global:SmartPSTabs_CurrentTitle = $data.TabName
+            $global:SmartPSTabs_CurrentTitle = $finalTitle
             $global:SmartPSTabs_CurrentColor = $data.Color
             $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
 
-            Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
-
-            if ($config.SyncTerminalSettings) {
-                $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
-            }
+            Apply-TerminalTabUI -Title $finalTitle -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
 
             $global:SmartPSTabs_LastResult = @{
                 Timestamp  = [DateTime]::UtcNow

@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Windows Terminal ANSI/VT escape sequence generators and applicators.
 .DESCRIPTION
@@ -58,9 +58,7 @@ function Format-TerminalTitleAnsi {
     <#
     .SYNOPSIS
         Formats standard XTerm OSC 0 and OSC 2 escape sequences for tab and window titles.
-        CRITICAL ARCHITECTURAL RULES:
-        - OSC 9;9 MUST NEVER be emitted here. OSC 9;9 is strictly the working directory tracker.
-        - OSC 1 MUST NEVER be emitted here. Windows Terminal does not support image icons via OSC 1.
+        Supports DirectWrite Unicode glyphs and emojis natively.
     #>
     param([string]$Title)
 
@@ -70,13 +68,11 @@ function Format-TerminalTitleAnsi {
     }
 
     $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
+    $st  = Get-AnsiStringTerminator
 
-    # OSC 0 (Sets icon name and window/tab title in xterm & Windows Terminal)
-    $seq0 = "$esc]0;$cleanTitle$bel"
-
-    # OSC 2 (Sets window/tab title in xterm & Windows Terminal)
-    $seq2 = "$esc]2;$cleanTitle$bel"
+    # OSC 0 sets icon name and tab title, OSC 2 sets window title
+    $seq0 = "$esc]0;$cleanTitle$st"
+    $seq2 = "$esc]2;$cleanTitle$st"
 
     return "$seq0$seq2"
 }
@@ -84,9 +80,8 @@ function Format-TerminalTitleAnsi {
 function Format-TerminalCwdAnsi {
     <#
     .SYNOPSIS
-        Formats Windows Terminal / ConEmu OSC 9;9 escape sequence for reporting
+        Formats Windows Terminal OSC 9;9 escape sequence for reporting
         the shell's Current Working Directory (CWD).
-        Ensures split panes and new tabs inherit the active folder location.
     #>
     param([string]$Path)
 
@@ -101,16 +96,16 @@ function Format-TerminalCwdAnsi {
     }
 
     $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
+    $st  = Get-AnsiStringTerminator
 
-    return "$esc]9;9;$cleanPath$bel"
+    return "$esc]9;9;$cleanPath$st"
 }
 
 function Format-TerminalTabColorAnsi {
     <#
     .SYNOPSIS
         Sets the Windows Terminal tab background color using extended color slot 264.
-        Format: ESC ] 4 ; 264 ; rgb:RR/GG/BB BEL
+        Format: ESC ] 4 ; 264 ; rgb:rr/gg/bb ST
     #>
     param([string]$HexColor)
 
@@ -119,25 +114,25 @@ function Format-TerminalTabColorAnsi {
     }
 
     $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
+    $st  = Get-AnsiStringTerminator
 
     $rgb = Convert-HexToRgb -HexColor $HexColor
     $hexR = "{0:x2}" -f $rgb.R
     $hexG = "{0:x2}" -f $rgb.G
     $hexB = "{0:x2}" -f $rgb.B
 
-    return "$esc]4;264;rgb:$hexR/$hexG/$hexB$bel"
+    return "$esc]4;264;rgb:$hexR/$hexG/$hexB$st"
 }
 
 function Format-ClearTerminalTabColorAnsi {
     <#
     .SYNOPSIS
         Resets the Windows Terminal tab background color to default using OSC 104 slot 264.
-        Format: ESC ] 104 ; 264 BEL
+        Format: ESC ] 104 ; 264 ST
     #>
     $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-    return "$esc]104;264$bel"
+    $st  = Get-AnsiStringTerminator
+    return "$esc]104;264$st"
 }
 
 function Format-TerminalProgressAnsi {
@@ -146,7 +141,7 @@ function Format-TerminalProgressAnsi {
         Controls the Windows Terminal OSC 9;4 progress ring state.
         States:
           0 = Clear / Hidden (default tab appearance)
-          1 = Default / Progress active (Green / Accent)
+          1 = Default / Progress active
           2 = Error (Red ring)
           3 = Indeterminate (Animated spinning circle)
           4 = Warning (Yellow / Amber ring)
@@ -160,8 +155,8 @@ function Format-TerminalProgressAnsi {
     )
 
     $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-    return "$esc]9;4;$State;$Progress$bel"
+    $st  = Get-AnsiStringTerminator
+    return "$esc]9;4;$State;$Progress$st"
 }
 
 function Format-TerminalProgressBusyAnsi {
@@ -291,7 +286,9 @@ function Apply-TerminalTabUI {
     # 4. Manage Progress States (OSC 9;4)
     if ($ShowBusy) {
         $combinedAnsi += (Format-TerminalProgressBusyAnsi)
-    } elseif ($ClearRing) {
+    } else {
+        # Guaranteed cleanup: always emit Clear progress ring (OSC 9;4;0;0)
+        # to ensure external tools or interrupted jobs never leave an orphaned spinning circle
         $combinedAnsi += (Format-ClearTerminalProgressAnsi)
     }
 

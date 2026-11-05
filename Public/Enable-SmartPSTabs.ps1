@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Enables SmartPSTabs by hooking into the PowerShell prompt function.
 
@@ -13,14 +13,14 @@ function Enable-SmartPSTabs {
         [switch]$Quiet
     )
 
-    if ($global:SmartPSTabs_Enabled) {
+    if ($global:SmartPSTabs_Enabled -and (Test-Path Function:\prompt)) {
         return
     }
 
     # Capture original prompt function if not already saved
     if (-not $global:SmartPSTabs_OriginalPrompt) {
-        if (Test-Path Function:\global:prompt) {
-            $global:SmartPSTabs_OriginalPrompt = $Function:global:prompt
+        if (Test-Path Function:\prompt) {
+            $global:SmartPSTabs_OriginalPrompt = (Get-Item Function:\prompt).ScriptBlock
         } else {
             $global:SmartPSTabs_OriginalPrompt = { "PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) " }
         }
@@ -36,6 +36,8 @@ function Enable-SmartPSTabs {
 
     # Hook prompt
     function global:prompt {
+        $savedExitCode = $global:LASTEXITCODE
+
         # 1. Execute original prompt FIRST to preserve its formatting and absorb any default title side-effects
         $promptOutput = ""
         try {
@@ -53,6 +55,11 @@ function Enable-SmartPSTabs {
             # Check if background AI runspace finished and apply new UI
             try {
                 Update-SmartPSTabsUIFromBackground
+            } catch { }
+
+            # Guaranteed progress clearing: ensure OSC 9;4 progress ring is cleared whenever user is at prompt
+            try {
+                [Console]::Write((Format-ClearTerminalProgressAnsi))
             } catch { }
 
             # Re-assert SmartPSTabs title if active, preventing default prompt or conhost from overwriting it
@@ -82,6 +89,9 @@ function Enable-SmartPSTabs {
                 ""
             )
         }
+
+        # Restore last exit code
+        $global:LASTEXITCODE = $savedExitCode
 
         return $promptOutput
     }

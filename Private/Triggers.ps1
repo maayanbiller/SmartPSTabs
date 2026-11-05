@@ -109,26 +109,12 @@ function Test-SmartPSTabsTrigger {
     # 3. Condition 3: Agent Interaction (CLI tools like agy, gemini, claude, copilot, antigravity)
     $agentTrigger = $false
 
-    # A) Check interactive command line from Get-History
+    # A) Check interactive session-local command line from Get-History (isolated per tab)
     if ($newCommandExecuted -and $lastCommandLine -match '\b(agy|gemini|claude|copilot|antigravity)\b') {
         $agentTrigger = $true
     }
 
-    # B) Check persistent PSReadLine history when a new command was executed
-    if (-not $agentTrigger -and $newCommandExecuted) {
-        try {
-            $histPath = (Get-PSReadLineOption).HistorySavePath
-            if ($histPath -and (Test-Path $histPath)) {
-                $lastLine = Get-Content $histPath -Tail 1 -ErrorAction SilentlyContinue
-                if ($lastLine -match '\b(agy|gemini|claude|copilot|antigravity)\b') {
-                    $agentTrigger = $true
-                    $lastCommandLine = $lastLine
-                }
-            }
-        } catch { }
-    }
-
-    # C) Check session startup commandline (catches tabs spawned with 'agy')
+    # B) Check session startup commandline (catches tabs spawned with 'agy')
     if (-not $agentTrigger) {
         $cmdLine = [System.Environment]::CommandLine
         if ($cmdLine -match '\b(agy|antigravity)\b') {
@@ -137,7 +123,7 @@ function Test-SmartPSTabsTrigger {
         }
     }
 
-    # D) Check if agy is running as a child process of THIS specific tab ($PID)
+    # C) Check if agy is running as a child process of THIS specific tab ($PID)
     if (-not $agentTrigger -and $newCommandExecuted) {
         try {
             $childAgy = Get-CimInstance Win32_Process -Filter "ParentProcessId = $PID and Name = 'agy.exe'" -ErrorAction SilentlyContinue

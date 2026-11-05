@@ -71,23 +71,20 @@ Bilingual & International Context Guidelines:
 - Never output question marks '???' or mangle non-ASCII characters.
 
 Output Requirements:
-You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
+You must respond with ONLY a single valid JSON object containing EXACTLY these 4 keys:
 {
-  "tab_name": "A short, clever, contextual 2-4 word title describing the current task (e.g., 'DSP Synth Filter', 'Agy Codebase Refactor', 'Vite React Server', 'Git Rebase Fix', 'Personal Docs'). CRITICAL: Do NOT use any unicode or UTF-8 emojis or icons in tab_name.",
-  "color": "A hex color code representing the mood/task. Follow these semantic rules:
-    - If working with 'agy' or AI agents: MUST be '#BD93F9' (Cosmic Violet).
-    - If working with Git: MUST be '#F05032' (Flame Orange).
-    - If working with Python / Data: MUST be '#F1FA8C' (Solar Yellow).
-    - If working with Audio / DSP / Synths: MUST be '#00E5FF' (Cyan Neon).
-    - If debugging / errors: MUST be '#FF5555' (Crimson Alert).
-    - If cloud / web / node: MUST be '#61AFEF' (Azure Sky) or '#50FA7B' (Emerald Green).",
-  "icon_path": "An icon keyword identifier. Choose from:
-    - If working with 'agy' or AI agents: MUST be 'antigravity'.
-    - If working with Git: 'git'.
-    - If working with Python: 'python'.
-    - If coding / building / synths: 'code' or 'antigravity'.
-    - Otherwise: 'terminal' or 'agent'.
-    CRITICAL: Do NOT use UTF-8 emojis."
+  "glyph": "A single representative Unicode emoji: '🤖' for AI/agent, '🌿' for Git, '🎧' for Audio/DSP, '🐍' for Python, '📦' for Node/Web, '⚡' for Dev/Code, '📂' for Folder/Scratch, '🚨' for Error.",
+  "tab_name": "A short, crisp title (max 18 chars) formatted strictly as '[DOMAIN_TAG]: [Context]' (e.g. 'AGY: SmartTabs', 'GIT: Main', 'DSP: Filter', 'PY: Torch', 'NODE: Server', 'DEV: App', 'BOX: Scratch').",
+  "color": "A hex color code strictly from this 8-color semantic palette:
+    - AI Agent / agy: '#BD93F9' (Cosmic Violet)
+    - Git / repo: '#F05032' (Git Ember)
+    - Audio / DSP / synth: '#00E5FF' (DSP Cyan)
+    - Python / data: '#F1FA8C' (Solar Gold)
+    - Node / web / dev server: '#50FA7B' (Mint Runtime)
+    - Dev / build / powershell: '#61AFEF' (Azure Sky)
+    - Scratch / temp / idle: '#64748B' (Ghost Slate)
+    - Error / alert: '#FF5555' (Crimson Alert)",
+  "icon_path": "One of: 'antigravity', 'git', 'python', 'code', 'terminal', 'agent'."
 }
 "@
 
@@ -95,7 +92,7 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
 
         # Call Gemini
         if (($Provider -eq "Gemini" -or $Provider -eq "Auto") -and -not [string]::IsNullOrEmpty($geminiKey)) {
-            $candidateModels = @("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
+            $candidateModels = @("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.8-flash")
             if ($Model -and $Provider -eq "Gemini") { $candidateModels = @($Model) + $candidateModels }
 
             foreach ($m in $candidateModels) {
@@ -172,14 +169,15 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                     $cleanName = [string]$parsed.tab_name
                     # Remove ANSI escape sequences
                     $cleanName = [regex]::Replace($cleanName, "\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\].*?(?:\x07|\x1B\\))", "")
-                    # Remove surrogate pair emojis (astral plane)
-                    $cleanName = [regex]::Replace($cleanName, "[\uD800-\uDBFF][\uDC00-\uDFFF]", "")
-                    # Remove BMP emojis, dingbats, variation selectors, zero-width joiners
-                    $cleanName = [regex]::Replace($cleanName, "[\u200B-\u200D\uFE00-\uFE0F\u2600-\u27BF]", "")
                     # Remove control characters
                     $cleanName = [regex]::Replace($cleanName, "[\x00-\x1F\x7F]", "")
                     # Normalize whitespace
                     $cleanName = [regex]::Replace($cleanName, "\s+", " ").Trim()
+
+                    $glyph = if ($parsed.glyph) { [string]$parsed.glyph.Trim() } else { "" }
+                    if ($glyph -and -not $cleanName.StartsWith($glyph)) {
+                        $cleanName = "$glyph $cleanName"
+                    }
 
                     if ([string]::IsNullOrWhiteSpace($cleanName)) {
                         $cleanName = $parsed.tab_name.Trim()
@@ -286,30 +284,43 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                 }
             }
 
-            # Apply priority fallback heuristic classification
+            # Glyphs using ConvertFromUtf32 for rock-solid PS 5.1 runtime safety
+            $gAgent = [char]::ConvertFromUtf32(0x1F916) # Robot
+            $gGit   = [char]::ConvertFromUtf32(0x1F33F) # Branch
+            $gAudio = [char]::ConvertFromUtf32(0x1F3A7) # Headphone
+            $gPy    = [char]::ConvertFromUtf32(0x1F40D) # Snake
+            $gNode  = [char]::ConvertFromUtf32(0x1F4E6) # Package
+            $gDev   = [char]::ConvertFromUtf32(0x26A1)  # Voltage
+            $gBox   = [char]::ConvertFromUtf32(0x1F4C2) # Folder
+
+            # Apply priority fallback heuristic classification with 3-token taxonomy
             if ($isAgent) {
-                $result.TabName = "AGY: $cleanFolder"
+                $result.TabName = "$gAgent AGY: $cleanFolder"
                 $result.Color = "#BD93F9" # Cosmic Violet
                 $result.IconPath = "antigravity"
             } elseif ($isAudioSynth) {
-                $result.TabName = "DSP: $cleanFolder"
+                $result.TabName = "$gAudio DSP: $cleanFolder"
                 $result.Color = "#00E5FF" # Cyan Neon
                 $result.IconPath = "code"
             } elseif ($branchName) {
-                $result.TabName = "Git ($branchName): $cleanFolder"
+                $result.TabName = "$gGit GIT: $cleanFolder ($branchName)"
                 $result.Color = "#F05032" # Flame Orange
                 $result.IconPath = "git"
             } elseif ($isPython) {
-                $result.TabName = "Py: $cleanFolder"
+                $result.TabName = "$gPy PY: $cleanFolder"
                 $result.Color = "#F1FA8C" # Solar Yellow
                 $result.IconPath = "python"
             } elseif ($isNode) {
                 $nodeLabel = if ($nodeName) { $nodeName } else { $cleanFolder }
-                $result.TabName = "Node: $nodeLabel"
+                $result.TabName = "$gNode NODE: $nodeLabel"
                 $result.Color = "#50FA7B" # Emerald Green
                 $result.IconPath = "code"
+            } elseif ($cleanFolder -match '(?i)(temp|scratch|sandbox|box|test)') {
+                $result.TabName = "$gBox BOX: $cleanFolder"
+                $result.Color = "#64748B" # Ghost Slate
+                $result.IconPath = "terminal"
             } else {
-                $result.TabName = "Terminal: $cleanFolder"
+                $result.TabName = "$gDev DEV: $cleanFolder"
                 $result.Color = "#61AFEF" # Azure Sky
                 $result.IconPath = "terminal"
             }

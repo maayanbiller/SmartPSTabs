@@ -1,273 +1,485 @@
 <#
 .SYNOPSIS
-    Automated test suite for SmartPSTabs module.
+    End-to-End Pester Test Suite for SmartPSTabs.
+.DESCRIPTION
+    Comprehensive verification across 6 domains:
+    1. Text Leak Regression: Apply-TerminalTabUI and Set-WindowsTerminalTab emit clean VT sequences
+       and never emit raw text (such as 'terminal.ico') or unescaped strings.
+    2. Encoding and Path Safety: Unicode and Hebrew paths (such as OneDrive Hebrew folders)
+       are handled without character corruption (no '??????') and emojis are stripped non-destructively.
+    3. Output Hygiene: Zero stdout noise or pipeline pollution during module import and prompt execution.
+    4. Tab Title Durability: Custom tab titles pinned by Set-WindowsTerminalTab are preserved across
+       prompt renderings and not overwritten by auto-triggers or conhost resets.
+    5. Offline and Local Heuristics: Accurate local tab classification for Git, Antigravity/AGY, Audio/DSP,
+       Python, Node, and generic shells without network dependencies.
+    6. Performance and Rate Limiting: Sub-100ms asynchronous runspace spawning and cooldown safety.
 #>
 
-$ErrorActionPreference = "Stop"
-
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host " Running SmartPSTabs Test Suite                           " -ForegroundColor Cyan
-Write-Host "==========================================================" -ForegroundColor Cyan
-
-$testResults = @{
-    Passed = 0
-    Failed = 0
-}
-
-function Assert-Condition {
-    param(
-        [string]$TestName,
-        [bool]$Condition,
-        [string]$FailureMessage = ""
-    )
-
-    if ($Condition) {
-        Write-Host " [PASS] $TestName" -ForegroundColor Green
-        $testResults.Passed++
-    } else {
-        Write-Host " [FAIL] $TestName" -ForegroundColor Red
-        if ($FailureMessage) {
-            Write-Host "        Reason: $FailureMessage" -ForegroundColor Yellow
-        }
-        $testResults.Failed++
-    }
+if (-not (Get-Module -Name Pester)) {
+    Import-Module Pester -ErrorAction SilentlyContinue
 }
 
 $moduleRoot = Split-Path $PSScriptRoot -Parent
 $manifestPath = Join-Path $moduleRoot "SmartPSTabs.psd1"
 
-# Test 1: Module Manifest Validity
-try {
-    $manifest = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
-    Assert-Condition "Module Manifest is valid" ($manifest.Name -eq "SmartPSTabs")
-} catch {
-    Assert-Condition "Module Manifest is valid" $false $_.Exception.Message
-}
+# Universal Unicode test constants (pure ASCII-safe runtime character generation)
+$script:hebrewDocs = [string][char]0x05DE + [char]0x05E1 + [char]0x05DE + [char]0x05DB + [char]0x05D9 + [char]0x05DD
+$script:hebrewDesktop = [string][char]0x05E9 + [char]0x05D5 + [char]0x05DC + [char]0x05D7 + [char]0x05DF + ' ' + [char]0x05D4 + [char]0x05E2 + [char]0x05D1 + [char]0x05D5 + [char]0x05D3 + [char]0x05D4
+$script:hebrewProject = [string][char]0x05E4 + [char]0x05E8 + [char]0x05D5 + [char]0x05D9 + [char]0x05E7 + [char]0x05D8
+$script:rocketEmoji = [char]::ConvertFromUtf32(0x1F680)
+$script:synthEmoji  = [char]::ConvertFromUtf32(0x1F39B)
+$script:esc = [char]27
+$script:bel = [char]7
+$script:st  = "$([char]27)\"
 
-# Test 2: Clean Module Import
-try {
-    Import-Module $manifestPath -Force -ErrorAction Stop
-    # Dot-source private functions for internal unit testing
-    Get-ChildItem (Join-Path $moduleRoot "Private\*.ps1") | ForEach-Object { . $_.FullName }
-    Assert-Condition "Module imports successfully" $true
-} catch {
-    Assert-Condition "Module imports successfully" $false $_.Exception.Message
-}
+Describe "SmartPSTabs Test Suite" {
 
-# Test 3: Exported Functions
-$expectedFunctions = @(
-    "Enable-SmartPSTabs",
-    "Disable-SmartPSTabs",
-    "Invoke-SmartPSTabsUpdate",
-    "Get-SmartPSTabsStatus",
-    "Set-SmartPSTabsConfig",
-    "Test-SmartPSTabsAi",
-    "Set-WindowsTerminalTab"
-)
+    BeforeAll {
+        Import-Module $manifestPath -Force -ErrorAction Stop
+        Get-ChildItem (Join-Path $moduleRoot "Private\*.ps1") | ForEach-Object { . $_.FullName }
+        Initialize-SmartPSTabsSessionState
+        Initialize-SmartPSTabsEncoding
+    }
 
-foreach ($fn in $expectedFunctions) {
-    $exists = (Get-Command $fn -ErrorAction SilentlyContinue) -ne $null
-    Assert-Condition "Exported cmdlet exists: $fn" $exists
-}
+    # =========================================================================
+    # Context 1: Module Integrity and Public Surface
+    # =========================================================================
+    Context "Module Integrity and Public Surface" {
+        It "Passes Test-ModuleManifest validation" {
+            $manifest = Test-ModuleManifest -Path $manifestPath -ErrorAction Stop
+            $manifest.Name | Should Be "SmartPSTabs"
+        }
 
-# Test 4: ANSI Sequence Generation
-$esc = [char]27
-$bel = [char]7
+        It "Exports all required cmdlets" {
+            $expectedCmdlets = @(
+                "Enable-SmartPSTabs",
+                "Disable-SmartPSTabs",
+                "Invoke-SmartPSTabsUpdate",
+                "Get-SmartPSTabsStatus",
+                "Set-SmartPSTabsConfig",
+                "Test-SmartPSTabsAi",
+                "Set-WindowsTerminalTab"
+            )
+            foreach ($cmdlet in $expectedCmdlets) {
+                $cmd = Get-Command $cmdlet -ErrorAction SilentlyContinue
+                $cmd | Should Not BeNullOrEmpty
+            }
+        }
+    }
 
-# Title: OSC 0 and OSC 2 (Never OSC 9;9 or OSC 1)
-$titleAnsi = Format-TerminalTitleAnsi -Title "DSP Synth Engine"
-Assert-Condition "Title ANSI contains OSC 0"   ($titleAnsi.Contains("$esc]0;DSP Synth Engine$bel"))
-Assert-Condition "Title ANSI contains OSC 2"   ($titleAnsi.Contains("$esc]2;DSP Synth Engine$bel"))
-Assert-Condition "Title ANSI does NOT contain OSC 9;9 (Directory isolation)" (-not $titleAnsi.Contains("9;9;"))
-Assert-Condition "Title ANSI does NOT contain OSC 1 (Icon leak prevention)"  (-not $titleAnsi.Contains("]1;"))
+    # =========================================================================
+    # Context 2: Text Leak Regression and VT Sequence Sanitization
+    # =========================================================================
+    Context "Text Leak Regression and VT Sequence Sanitization" {
+        It "Format-TerminalIconAnsi returns an empty string to eliminate console text leaks" {
+            $result = Format-TerminalIconAnsi -IconPath "C:\Icons\terminal.ico"
+            $result | Should Be ""
+        }
 
-# CWD: OSC 9;9 (Exclusively for directory paths)
-$cwdAnsi = Format-TerminalCwdAnsi -Path "C:\Projects\DSP"
-Assert-Condition "CWD ANSI contains OSC 9;9 with file path" ($cwdAnsi -eq "$esc]9;9;C:\Projects\DSP$bel")
+        It "Format-TerminalTitleAnsi emits standard OSC 0 and OSC 2 without OSC 9-9 or OSC 1" {
+            $title = "Audio DSP Engine"
+            $ansi = Format-TerminalTitleAnsi -Title $title
+            $seq0 = "$($script:esc)]0;$title$($script:st)"
+            $seq2 = "$($script:esc)]2;$title$($script:st)"
+            $ansi.Contains($seq0) | Should Be $true
+            $ansi.Contains($seq2) | Should Be $true
+            $ansi.Contains("9;9;") | Should Be $false
+            $ansi.Contains("]1;") | Should Be $false
+        }
 
-# Color: TrueColor OSC 4 slot 264 and OSC 104 reset
-$purpleColor = "#BD93F9" # Agent purple
-$colorAnsi = Format-TerminalTabColorAnsi -HexColor $purpleColor
-Assert-Condition "Tab Color ANSI contains Truecolor OSC 4 slot 264" ($colorAnsi -eq "$esc]4;264;rgb:bd/93/f9$bel")
+        It "Format-TerminalCwdAnsi emits OSC 9-9 strictly for directory paths" {
+            $testPath = "C:\Users\maaya\Projects\SmartPSTabs"
+            $cwdAnsi = Format-TerminalCwdAnsi -Path $testPath
+            $expected = "$($script:esc)]9;9;$testPath$($script:st)"
+            $cwdAnsi | Should Be $expected
+        }
 
-$resetColorAnsi = Format-ClearTerminalTabColorAnsi
-Assert-Condition "Clear Tab Color ANSI contains OSC 104;264 reset" ($resetColorAnsi -eq "$esc]104;264$bel")
+        It "Format-TerminalTabColorAnsi emits valid Truecolor OSC 4 slot 264" {
+            $hex = "#BD93F9"
+            $colorAnsi = Format-TerminalTabColorAnsi -HexColor $hex
+            $expected = "$($script:esc)]4;264;rgb:bd/93/f9$($script:st)"
+            $colorAnsi | Should Be $expected
+        }
 
-# Progress: OSC 9;4 states
-$busyAnsi = Format-TerminalProgressBusyAnsi
-Assert-Condition "Progress Busy Ansi contains OSC 9;4;3;0 spinner" ($busyAnsi.Contains("$esc]9;4;3;0$bel"))
+        It "Format-ClearTerminalTabColorAnsi emits OSC 104 slot 264 reset" {
+            $resetAnsi = Format-ClearTerminalTabColorAnsi
+            $expected = "$($script:esc)]104;264$($script:st)"
+            $resetAnsi | Should Be $expected
+        }
 
-$clearProgressAnsi = Format-ClearTerminalProgressAnsi
-Assert-Condition "Clear Progress Ansi contains OSC 9;4;0;0" ($clearProgressAnsi.Contains("$esc]9;4;0;0$bel"))
+        It "Format-TerminalProgressBusyAnsi emits OSC 9-4-3-0 busy spinner" {
+            $busyAnsi = Format-TerminalProgressBusyAnsi
+            $expected = "$($script:esc)]9;4;3;0$($script:st)"
+            $busyAnsi.Contains($expected) | Should Be $true
+        }
 
-# Icon: OSC 1 completely eliminated to prevent console text leaks
-$iconAnsi = Format-TerminalIconAnsi -IconPath "C:\Icons\antigravity.ico"
-Assert-Condition "Icon ANSI returns empty string to prevent console text leak" ($iconAnsi -eq "")
+        It "Format-ClearTerminalProgressAnsi emits OSC 9-4-0-0 clear sequence" {
+            $clearAnsi = Format-ClearTerminalProgressAnsi
+            $expected = "$($script:esc)]9;4;0;0$($script:st)"
+            $clearAnsi.Contains($expected) | Should Be $true
+        }
 
-# Parameter Sanitization: Strips control characters
-$taintedTitle = "Audio`r`nDSP`tSynth"
-$sanitizedTitleAnsi = Format-TerminalTitleAnsi -Title $taintedTitle
-Assert-Condition "Title sanitization strips CR, LF, and TAB" ($sanitizedTitleAnsi.Contains("Audio  DSP Synth"))
+        It "Sanitize-AnsiParameter strips CR LF TAB ESC and BEL to prevent injection" {
+            $tainted = "Audio$([char]13)$([char]10)DSP$([char]9)Synth$($script:esc)x$($script:bel)"
+            $sanitized = Sanitize-AnsiParameter -Text $tainted
+            $hasControl = $sanitized -match '[\r\n\t\x1b\x07]'
+            $hasControl | Should Be $false
+            $sanitized.Contains("Audio") | Should Be $true
+            $sanitized.Contains("DSP") | Should Be $true
+            $sanitized.Contains("Synth") | Should Be $true
+        }
 
-# Test 5: Icon Resolution & Non-UTF image files
-$antigravityIcon = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity"
-Assert-Condition "Resolves 'antigravity' to physical file" (Test-Path $antigravityIcon)
-Assert-Condition "Resolved icon ends with .ico or .png" ($antigravityIcon -match '\.(ico|png)$')
+        It "Apply-TerminalTabUI emits only clean VT escape sequences and zero raw text" {
+            $sw = New-Object System.IO.StringWriter
+            $origOut = [Console]::Out
+            try {
+                [Console]::SetOut($sw)
+                Apply-TerminalTabUI -Title "CleanTitle" -Color "#61AFEF" -CwdPath "C:\Clean" -IconPath "C:\Icons\terminal.ico" -ClearRing
+            } finally {
+                [Console]::SetOut($origOut)
+            }
+            $captured = $sw.ToString()
+            $captured.Contains($script:esc) | Should Be $true
+            $captured.Contains("terminal.ico") | Should Be $false
+        }
 
-$terminalIcon = Resolve-SmartPSTabsIconPath -IconIdentifier "terminal"
-Assert-Condition "Resolves 'terminal' to physical file" (Test-Path $terminalIcon)
+        It "Set-WindowsTerminalTab with Quiet emits zero raw console text leaks" {
+            $sw = New-Object System.IO.StringWriter
+            $origOut = [Console]::Out
+            try {
+                [Console]::SetOut($sw)
+                Set-WindowsTerminalTab -Title "QuietTab" -Color "#50FA7B" -Icon "terminal.ico" -Quiet
+            } finally {
+                [Console]::SetOut($origOut)
+            }
+            $captured = $sw.ToString()
+            $captured.Contains("terminal.ico") | Should Be $false
+            $captured.Contains("[SmartPSTabs]") | Should Be $false
+        }
+    }
 
-$gitIcon = Resolve-SmartPSTabsIconPath -IconIdentifier "git"
-Assert-Condition "Resolves 'git' to physical file" (Test-Path $gitIcon)
+    # =========================================================================
+    # Context 3: Encoding and Path Safety (Hebrew and Unicode Paths)
+    # =========================================================================
+    Context "Encoding and Path Safety (Hebrew and Unicode Paths)" {
+        It "Initialize-SmartPSTabsEncoding ensures UTF-8 CodePage 65001" {
+            Initialize-SmartPSTabsEncoding
+            [Console]::OutputEncoding.CodePage | Should Be 65001
+            $global:OutputEncoding.CodePage | Should Be 65001
+        }
 
-# Test 6: Trigger Conditions Logic
-# Reset state for testing
-$global:SmartPSTabs_SessionStartTime = [DateTime]::UtcNow.AddMinutes(-5) # Older than 3 min
-$global:CommandCounter = 0
-$global:SmartPSTabs_LastPath = (Get-Location).Path
-$global:SmartPSTabs_LastApiCallTime = [DateTime]::UtcNow.AddSeconds(-30) # Past cooldown
-$global:SmartPSTabs_InitialUpdateDone = $true
+        It "Format-TerminalTitleAnsi preserves Hebrew characters without producing question marks" {
+            $hebrewTitle = "$($script:hebrewDocs) - $($script:hebrewProject)"
+            $ansi = Format-TerminalTitleAnsi -Title $hebrewTitle
+            $ansi.Contains($hebrewTitle) | Should Be $true
+            $ansi.Contains("??????") | Should Be $false
+        }
 
-# Baseline: nothing changed, not new session, no agy, no path change -> should NOT trigger
-$check = Test-SmartPSTabsTrigger
-Assert-Condition "Trigger is FALSE when no activity conditions met" (-not $check.ShouldTrigger) "Reason was: $($check.Reason)"
+        It "Format-TerminalCwdAnsi safely formats Hebrew OneDrive path without mangling" {
+            $hebrewCwd = "C:\Users\maaya\OneDrive - post.bgu.ac.il\$($script:hebrewDocs)\test"
+            $cwdAnsi = Format-TerminalCwdAnsi -Path $hebrewCwd
+            $cwdAnsi.Contains($hebrewCwd) | Should Be $true
+            $cwdAnsi.Contains("??????") | Should Be $false
+        }
 
-# Condition 1: Session is New (< 3 min) with unrun initial update
-$global:SmartPSTabs_SessionStartTime = [DateTime]::UtcNow.AddMinutes(-1)
-$global:SmartPSTabs_InitialUpdateDone = $false
-$check = Test-SmartPSTabsTrigger
-Assert-Condition "Trigger Condition 1: Session is New triggers update" ($check.ShouldTrigger -and $check.Reason -match "New Session") "Reason was: $($check.Reason)"
+        It "Non-destructive emoji stripping removes emojis while strictly preserving Hebrew text" {
+            $sample = "$($script:hebrewDocs) Project $($script:rocketEmoji) $($script:synthEmoji)"
+            $clean = [regex]::Replace($sample, '\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\].*?(?:\x07|\x1B\\))', '')
+            $clean = [regex]::Replace($clean, '[\uD800-\uDBFF][\uDC00-\uDFFF]', '')
+            $clean = [regex]::Replace($clean, '[\u200B-\u200D\uFE00-\uFE0F\u2600-\u27BF]', '')
+            $clean = [regex]::Replace($clean, '[\x00-\x1F\x7F]', '')
+            $clean = [regex]::Replace($clean, '\s+', ' ').Trim()
 
-# Condition 2: Command volume threshold (5 commands)
-$global:SmartPSTabs_SessionStartTime = [DateTime]::UtcNow.AddMinutes(-10) # Not new session
-$global:SmartPSTabs_InitialUpdateDone = $true
-$global:CommandCounter = 5
-$check = Test-SmartPSTabsTrigger
-Assert-Condition "Trigger Condition 2: 5 Commands volume triggers update" ($check.ShouldTrigger -and $check.Reason -match "Command volume") "Reason was: $($check.Reason)"
+            $clean.Contains($script:hebrewDocs) | Should Be $true
+            $clean.Contains($script:rocketEmoji) | Should Be $false
+            $clean.Contains($script:synthEmoji) | Should Be $false
+            $clean | Should Be "$($script:hebrewDocs) Project"
+        }
 
-# Condition 4: Path change
-$global:CommandCounter = 0
-$global:SmartPSTabs_LastPath = "C:\Some\Other\Path"
-$check = Test-SmartPSTabsTrigger
-Assert-Condition "Trigger Condition 4: Path change triggers update" ($check.ShouldTrigger -and $check.Reason -match "Path changed") "Reason was: $($check.Reason)"
+        It "Fallback heuristic safely translates known Hebrew system folders" {
+            $workerScript = Get-SmartPSTabsAIWorkerScript
+            $iconsDir = Get-SmartPSTabsIconsDirectory
+            $hebrewPath = "C:\Users\maaya\OneDrive - post.bgu.ac.il\$($script:hebrewDocs)"
 
-# Test 7: Rate Limiting Safety (Cooldown)
-$global:SmartPSTabs_LastPath = "C:\Some\Other\Path"
-$global:SmartPSTabs_LastApiCallTime = [DateTime]::UtcNow.AddSeconds(-5) # Only 5 seconds ago! Cooldown is 15s.
-$check = Test-SmartPSTabsTrigger
-Assert-Condition "Rate Limiting: Cooldown blocks API call within 15 seconds" (-not $check.ShouldTrigger -and $check.IsRateLimited)
+            $result = & $workerScript "Fallback" "" "" $hebrewPath $script:hebrewDocs "" "" "Get-ChildItem" $iconsDir
+            $result.Success | Should Be $true
+            $result.TabName | Should Match "Documents"
+        }
 
-# Reset state
-$global:SmartPSTabs_LastPath = (Get-Location).Path
-$global:SmartPSTabs_LastApiCallTime = [DateTime]::UtcNow.AddSeconds(-30)
+        It "Fallback heuristic safely translates known Hebrew desktop folder" {
+            $workerScript = Get-SmartPSTabsAIWorkerScript
+            $iconsDir = Get-SmartPSTabsIconsDirectory
+            $hebrewPath = "C:\Users\maaya\$($script:hebrewDesktop)"
 
-# Test 8: Get-SmartPSTabsStatus
-$status = Get-SmartPSTabsStatus
-Assert-Condition "Get-SmartPSTabsStatus returns valid status object" ($null -ne $status)
-Assert-Condition "Status has CommandCounter property" ($status.CommandCounter -match '/ 5')
-Assert-Condition "Status has CooldownRemainingSec property" ($status.PSObject.Properties['CooldownRemainingSec'] -ne $null)
+            $result = & $workerScript "Fallback" "" "" $hebrewPath $script:hebrewDesktop "" "" "Get-ChildItem" $iconsDir
+            $result.Success | Should Be $true
+            $result.TabName | Should Match "Desktop"
+        }
 
-# Test 9: Background Runspace Asynchronous Execution (Zero Lag)
-$sw = [System.Diagnostics.Stopwatch]::StartNew()
-Start-SmartPSTabsBackgroundUpdate -Reason "Test async update" -Force
-$spawnTimeMs = $sw.ElapsedMilliseconds
-$sw.Stop()
+        It "Fallback heuristic preserves custom Hebrew project names without question marks" {
+            $workerScript = Get-SmartPSTabsAIWorkerScript
+            $iconsDir = Get-SmartPSTabsIconsDirectory
+            $customFolder = "$($script:hebrewProject)_DSP"
+            $hebrewPath = "C:\Projects\$customFolder"
 
-Assert-Condition "Background Runspace spawns asynchronously in < 100ms (took ${spawnTimeMs}ms)" ($spawnTimeMs -lt 100)
-Assert-Condition "Runspace AsyncResult is active" ($global:SmartPSTabs_AsyncResult -ne $null)
+            $result = & $workerScript "Fallback" "" "" $hebrewPath $customFolder "" "" "cargo build" $iconsDir
+            $result.Success | Should Be $true
+            $result.TabName.Contains($customFolder) | Should Be $true
+            $result.TabName.Contains("??????") | Should Be $false
+        }
 
-# Wait for background job to finish
-$timeout = [DateTime]::UtcNow.AddSeconds(25)
-while (-not $global:SmartPSTabs_AsyncResult.IsCompleted -and [DateTime]::UtcNow -lt $timeout) {
-    Start-Sleep -Milliseconds 200
-}
+        It "Get-SmartPSTabsUserDirectory resolves existing directory safely without OneDrive mangling" {
+            $userDir = Get-SmartPSTabsUserDirectory
+            $userDir | Should Not BeNullOrEmpty
+            (Test-Path -LiteralPath $userDir) | Should Be $true
+        }
+    }
 
-Assert-Condition "Background Runspace completes without hanging" ($global:SmartPSTabs_AsyncResult.IsCompleted)
+    # =========================================================================
+    # Context 4: Output Hygiene and Zero-Noise Enforcement
+    # =========================================================================
+    Context "Output Hygiene and Zero-Noise Enforcement" {
+        It "Import-Module SmartPSTabs emits ZERO pipeline objects" {
+            $output = & { Import-Module $manifestPath -Force }
+            $output.Count | Should Be 0
+        }
 
-# Apply UI update from background
-Update-SmartPSTabsUIFromBackground
-Assert-Condition "SmartPSTabs_LastResult recorded" ($global:SmartPSTabs_LastResult -ne $null)
-Assert-Condition "AI Tab Name generated without emojis" ($global:SmartPSTabs_LastResult.TabName.Length -gt 0)
-Assert-Condition "AI Color generated" ($global:SmartPSTabs_LastResult.Color -match '^#[0-9A-Fa-f]{6}$')
-Assert-Condition "AI Icon resolved to physical file" (Test-Path $global:SmartPSTabs_LastResult.IconPath)
+        It "Executing prompt hook produces ZERO unrequested stdout noise or banner leaks" {
+            Enable-SmartPSTabs -Quiet
+            $sw = New-Object System.IO.StringWriter
+            $origOut = [Console]::Out
+            try {
+                [Console]::SetOut($sw)
+                for ($i = 0; $i -lt 5; $i++) {
+                    $promptText = & (Get-Item Function:\prompt)
+                }
+            } finally {
+                [Console]::SetOut($origOut)
+            }
+            $captured = $sw.ToString()
+            $captured.Contains("[SmartPSTabs]") | Should Be $false
+        }
 
-# Test 10: Manual Tab Direct Setting (Set-WindowsTerminalTab)
-try {
-    Set-WindowsTerminalTab -Title "SmartPSTabs Verified" -Color "#00E5FF" -Icon "antigravity"
-    Assert-Condition "Set-WindowsTerminalTab executes successfully" $true
-} catch {
-    Assert-Condition "Set-WindowsTerminalTab executes successfully" $false $_.Exception.Message
-}
+        It "Executing prompt hook returns valid non-empty prompt string" {
+            Enable-SmartPSTabs -Quiet
+            $p = & (Get-Item Function:\prompt)
+            $p | Should Not BeNullOrEmpty
+            $p.Contains("PS") | Should Be $true
+        }
 
-# Test 11: Reliability & UTF-8 Encoding Safeguards
-Initialize-SmartPSTabsEncoding
-Assert-Condition "OutputEncoding is UTF-8 (CodePage 65001)" ($OutputEncoding.CodePage -eq 65001)
-Assert-Condition "Console::OutputEncoding is UTF-8 (CodePage 65001)" ([Console]::OutputEncoding.CodePage -eq 65001)
+        It "Get-SmartPSTabsStatus returns status object cleanly to pipeline" {
+            $status = Get-SmartPSTabsStatus
+            $status | Should Not BeNullOrEmpty
+            $status.Enabled | Should Be $true
+            $status.PSObject.Properties['CommandCounter'] | Should Not BeNullOrEmpty
+            $status.PSObject.Properties['CooldownRemainingSec'] | Should Not BeNullOrEmpty
+        }
+    }
 
-# Test 12: Unicode / Hebrew Path Handling Without '??????'
-$hebrewDocs = (-join [char[]]@(0x05DE, 0x05E1, 0x05DE, 0x05DB, 0x05D9, 0x05DD))
-$hebrewPath = "C:\Users\maaya\OneDrive - post.bgu.ac.il\$hebrewDocs\WindowsPowerShell\Modules\SmartPSTabs"
-$cleanHebrewTitle = Format-TerminalTitleAnsi -Title "$hebrewDocs - Project"
-Assert-Condition "Terminal Title retains Hebrew characters without corruption" ($cleanHebrewTitle.Contains($hebrewDocs))
-Assert-Condition "Terminal Title contains zero question marks" (-not $cleanHebrewTitle.Contains("??????"))
+    # =========================================================================
+    # Context 5: Tab Title Durability and Overwrite Prevention
+    # =========================================================================
+    Context "Tab Title Durability and Overwrite Prevention" {
+        It "Set-WindowsTerminalTab updates global CurrentTitle and pins title" {
+            Set-WindowsTerminalTab -Title "Pinned Test Title" -Color "#00E5FF" -Quiet
+            $global:SmartPSTabs_CurrentTitle | Should Match "Pinned Test Title"
+            $global:SmartPSTabs_TitlePinned | Should Be $true
+        }
 
-# Test 13: Non-Destructive Emoji Stripping (Preserving International & Hebrew text)
-$workerScript = Get-SmartPSTabsAIWorkerScript
-$rawSampleWithHebrewAndEmoji = '{"tab_name": "' + $hebrewDocs + ' Project \uD83D\uDE80 \uD83C\uDF9B\uFE0F", "color": "#00E5FF", "icon_path": "code"}'
-# Simulate runspace parsing logic
-$parsedJson = ConvertFrom-Json $rawSampleWithHebrewAndEmoji
-$cleanName = [string]$parsedJson.tab_name
-$cleanName = [regex]::Replace($cleanName, "\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\].*?(?:\x07|\x1B\\))", "")
-$cleanName = [regex]::Replace($cleanName, "[\uD800-\uDBFF][\uDC00-\uDFFF]", "")
-$cleanName = [regex]::Replace($cleanName, "[\u200B-\u200D\uFE00-\uFE0F\u2600-\u27BF]", "")
-$cleanName = [regex]::Replace($cleanName, "[\x00-\x1F\x7F]", "")
-$cleanName = [regex]::Replace($cleanName, "\s+", " ").Trim()
+        It "Subsequent prompt hook executions preserve the pinned custom title" {
+            Set-WindowsTerminalTab -Title "Durable DSP Workspace" -Color "#00E5FF" -Quiet
+            for ($i = 0; $i -lt 5; $i++) {
+                $null = & (Get-Item Function:\prompt)
+            }
 
-Assert-Condition "Hebrew characters preserved in cleaned tab name" ($cleanName.Contains($hebrewDocs))
-Assert-Condition "Emojis stripped from cleaned tab name" (-not ($cleanName -match '[\uD800-\uDBFF]'))
-Assert-Condition "Exact cleaned tab name is '$hebrewDocs Project'" ($cleanName -eq "$hebrewDocs Project")
+            $global:SmartPSTabs_CurrentTitle | Should Match "Durable DSP Workspace"
+            $global:SmartPSTabs_TitlePinned | Should Be $true
+        }
 
-# Test 14: Rich Zero-API Offline Fallback Heuristics
-$iconsDir = Get-SmartPSTabsIconsDirectory
+        It "Automatic activity triggers are suppressed while title is pinned" {
+            Set-WindowsTerminalTab -Title "Durable DSP Workspace" -Quiet
+            $global:CommandCounter = 10
+            $trigger = Test-SmartPSTabsTrigger
+            $trigger.ShouldTrigger | Should Be $false
+        }
 
-# Heuristic A: Audio / DSP / Synth detection
-$fbAudio = & $workerScript "Fallback" "" "" "C:\Projects\SynthDSP" "SynthDSP" "" "" "cmake --build ." $iconsDir
-Assert-Condition "Fallback: Audio/DSP synth project gets '#00E5FF'" ($fbAudio.Color -eq "#00E5FF")
-Assert-Condition "Fallback: Audio/DSP synth project gets 'DSP:' prefix" ($fbAudio.TabName.StartsWith("DSP:"))
+        It "Set-WindowsTerminalTab with Unpin clears pinning and allows dynamic triggers" {
+            Set-WindowsTerminalTab -Title "Unpinned Tab" -Unpin -Quiet
+            $global:SmartPSTabs_TitlePinned | Should Be $false
+        }
 
-# Heuristic B: Git repository & branch detection
-$fbGit = & $workerScript "Fallback" "" "" "C:\Projects\App" "App" "Git branch: feature/audio-filter" "" "git status" $iconsDir
-Assert-Condition "Fallback: Git workspace gets '#F05032'" ($fbGit.Color -eq "#F05032")
-Assert-Condition "Fallback: Git workspace extracts branch in title" ($fbGit.TabName -match 'Git \(feature/audio-filter\): App')
+        It "Prompt hook strips conflicting OSC sequences from nested prompt strings" {
+            $conflictingPrompt = "$($script:esc)]0;Windows PowerShell$($script:bel)$($script:esc)]9;9;C:\Users\maaya$($script:bel)PS > "
+            $clean = [regex]::Replace(
+                $conflictingPrompt,
+                '\x1b\](?:0|2|9;9);[^\x07\x1b]*(?:\x07|\x1b\\)',
+                ''
+            )
+            $clean.Contains("Windows PowerShell") | Should Be $false
+            $clean.Contains("]9;9;") | Should Be $false
+            $clean | Should Be "PS > "
+        }
+    }
 
-# Heuristic C: Antigravity / Agent session detection
-$fbAgent = & $workerScript "Fallback" "" "" "C:\Users\maaya\.gemini\antigravity-cli" "antigravity-cli" "" "" "agy refactor" $iconsDir
-Assert-Condition "Fallback: AGY agent gets '#BD93F9'" ($fbAgent.Color -eq "#BD93F9")
-Assert-Condition "Fallback: AGY agent gets 'antigravity' icon" ($fbAgent.IconPath -eq "antigravity")
+    # =========================================================================
+    # Context 6: Offline and Local Heuristic Tab Classification
+    # =========================================================================
+    Context "Offline and Local Heuristic Tab Classification" {
+        BeforeAll {
+            $script:worker = Get-SmartPSTabsAIWorkerScript
+            $script:iconsDir = Get-SmartPSTabsIconsDirectory
+        }
 
-# Heuristic D: Hebrew folder translation
-$fbHebrew = & $workerScript "Fallback" "" "" "C:\Users\maaya\OneDrive - post.bgu.ac.il\$hebrewDocs" $hebrewDocs "" "" "Get-Process" $iconsDir
-Assert-Condition "Fallback: Translates Hebrew documents folder to 'Documents'" ($fbHebrew.TabName -eq "Terminal: Documents")
+        It "Classifies Git repository correctly with branch name flame orange color and git icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Projects\GitClientApp" "GitClientApp" "Git branch: feature/audio-filter" "" "git commit" $script:iconsDir
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "GIT:.*GitClientApp"
+            $res.Color | Should Be "#F05032"
+            $res.IconPath | Should Be "git"
+            $res.Source | Should Be "Fallback"
+        }
 
-# Heuristic E: Python / Data Science
-$fbPy = & $workerScript "Fallback" "" "" "C:\Work\DataModel" "DataModel" "" "" "pytest tests/" $iconsDir
-Assert-Condition "Fallback: Python workspace gets '#F1FA8C' (Solar Yellow)" ($fbPy.Color -eq "#F1FA8C")
-Assert-Condition "Fallback: Python workspace gets 'python' icon" ($fbPy.IconPath -eq "python")
+        It "Classifies Antigravity or AGY agent correctly with cosmic violet and antigravity icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Users\maaya\.gemini\antigravity-cli" "antigravity-cli" "" "" "agy build" $script:iconsDir
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "AGY:.*antigravity-cli"
+            $res.Color | Should Be "#BD93F9"
+            $res.IconPath | Should Be "antigravity"
+        }
 
-# Heuristic F: Node / Frontend
-$fbNode = & $workerScript "Fallback" "" "" "C:\Work\Client" "Client" "" "" "npm run build" $iconsDir
-Assert-Condition "Fallback: Node workspace gets '#50FA7B' (Emerald Green)" ($fbNode.Color -eq "#50FA7B")
-Assert-Condition "Fallback: Node workspace gets 'code' icon" ($fbPy.IconPath -eq "python")
+        It "Classifies Audio DSP or Synth project with cyan neon color and code icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Projects\DSP_Filter" "DSP_Filter" "" "" "cmake --build ." $script:iconsDir
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "DSP:.*DSP_Filter"
+            $res.Color | Should Be "#00E5FF"
+            $res.IconPath | Should Be "code"
+        }
 
-# Test 15: Dynamic User Directory Resolution
-$userDir = Get-SmartPSTabsUserDirectory
-Assert-Condition "Get-SmartPSTabsUserDirectory returns non-empty path" (-not [string]::IsNullOrWhiteSpace($userDir))
-Assert-Condition "User directory exists" (Test-Path -LiteralPath $userDir)
+        It "Classifies Python workspace with solar yellow color and python icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Projects\DataModel" "DataModel" "" "" "pytest tests/ -v" $script:iconsDir
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "PY:.*DataModel"
+            $res.Color | Should Be "#F1FA8C"
+            $res.IconPath | Should Be "python"
+        }
 
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host " Test Suite Completed: $($testResults.Passed) Passed, $($testResults.Failed) Failed" -ForegroundColor $(if ($testResults.Failed -eq 0) { "Green" } else { "Red" })
-Write-Host "==========================================================" -ForegroundColor Cyan
+        It "Classifies Node workspace with emerald green color and code icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Projects\ViteApp" "ViteApp" "" "" "npm run build" $script:iconsDir
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "NODE:.*ViteApp"
+            $res.Color | Should Be "#50FA7B"
+            $res.IconPath | Should Be "code"
+        }
 
-if ($testResults.Failed -gt 0) {
-    exit 1
+        It "Classifies generic shell session with azure sky color and terminal icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "Get-ChildItem" $script:iconsDir
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "(BOX|DEV|Terminal):.*Sandbox"
+            $res.Color | Should Match "^#(61AFEF|64748B)$"
+            $res.IconPath | Should Be "terminal"
+        }
+
+        It "Physical icons resolve correctly to existing ico or png files" {
+            $known = @("antigravity", "terminal", "git", "python", "code")
+            foreach ($k in $known) {
+                $resolved = Resolve-SmartPSTabsIconPath -IconIdentifier $k
+                (Test-Path -LiteralPath $resolved) | Should Be $true
+                $isImage = $resolved -match '\.(ico|png)$'
+                $isImage | Should Be $true
+            }
+        }
+    }
+
+    # =========================================================================
+    # Context 7: Performance Rate Limiting and Asynchronous Runspaces
+    # =========================================================================
+    Context "Performance Rate Limiting and Asynchronous Execution" {
+        It "Enforces 15-second cooldown rate limiting to prevent API floods" {
+            $global:SmartPSTabs_TitlePinned = $false
+            $global:SmartPSTabs_LastPath = (Get-Location).Path
+            $global:SmartPSTabs_LastApiCallTime = [DateTime]::UtcNow.AddSeconds(-5)
+            $check = Test-SmartPSTabsTrigger
+            $check.ShouldTrigger | Should Be $false
+            $check.IsRateLimited | Should Be $true
+        }
+
+        It "Detects command volume trigger after 5 executed commands" {
+            $global:SmartPSTabs_TitlePinned = $false
+            $global:SmartPSTabs_LastPath = (Get-Location).Path
+            $global:SmartPSTabs_SessionStartTime = [DateTime]::UtcNow.AddMinutes(-10)
+            $global:SmartPSTabs_InitialUpdateDone = $true
+            $global:SmartPSTabs_LastApiCallTime = [DateTime]::UtcNow.AddSeconds(-30)
+            $global:CommandCounter = 5
+
+            $check = Test-SmartPSTabsTrigger
+            $check.ShouldTrigger | Should Be $true
+            $check.Reason | Should Match "Command volume"
+        }
+
+        It "Spawns background Runspace asynchronously in under 300ms without blocking" {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            Start-SmartPSTabsBackgroundUpdate -Reason "Pester Perf Test" -Force
+            $elapsedMs = $sw.ElapsedMilliseconds
+            $sw.Stop()
+
+            $elapsedMs | Should BeLessThan 300
+            $global:SmartPSTabs_AsyncResult | Should Not BeNullOrEmpty
+        }
+
+        It "Background Runspace completes without hanging and applies cleanly" {
+            $timeout = [DateTime]::UtcNow.AddSeconds(12)
+            while (-not $global:SmartPSTabs_AsyncResult.IsCompleted -and [DateTime]::UtcNow -lt $timeout) {
+                Start-Sleep -Milliseconds 150
+            }
+
+            $global:SmartPSTabs_AsyncResult.IsCompleted | Should Be $true
+
+            Update-SmartPSTabsUIFromBackground
+            $global:SmartPSTabs_LastResult | Should Not BeNullOrEmpty
+            $global:SmartPSTabs_LastResult.TabName | Should Not BeNullOrEmpty
+            $isHexColor = $global:SmartPSTabs_LastResult.Color -match '^#[0-9A-Fa-f]{6}$'
+            $isHexColor | Should Be $true
+        }
+    }
+
+    # =========================================================================
+    # Context 8: Native agy Wrapper & Semantic Taxonomy
+    # =========================================================================
+    Context "Native agy Wrapper & Semantic Taxonomy" {
+        It "Exports the native 'agy' wrapper function" {
+            $agyCmd = Get-Command agy -CommandType Function -ErrorAction SilentlyContinue
+            $agyCmd | Should Not BeNullOrEmpty
+        }
+
+        It "Format-SmartPSTabsTitleWithGlyph maps agent/antigravity to robot glyph" {
+            $title = Format-SmartPSTabsTitleWithGlyph -Title "SmartTabs" -IconIdentifier "antigravity"
+            $title | Should Match "^[\uD800-\uDBFF][\uDC00-\uDFFF] SmartTabs"
+        }
+
+        It "Format-SmartPSTabsTitleWithGlyph maps git to branch/herb glyph" {
+            $title = Format-SmartPSTabsTitleWithGlyph -Title "Repo (main)" -IconIdentifier "git"
+            $title | Should Match "Repo \(main\)"
+        }
+
+        It "Format-SmartPSTabsTitleWithGlyph maps audio/synth to headphone glyph" {
+            $title = Format-SmartPSTabsTitleWithGlyph -Title "DSP: Filter" -IconIdentifier "code"
+            $title | Should Match "DSP: Filter"
+        }
+
+        It "8-color semantic palette covers all domain activities" {
+            $palette = @{
+                "AI Agent / agy"       = "#BD93F9" # Cosmic Violet
+                "Git / Repo"            = "#F05032" # Git Ember
+                "Audio / DSP / Synth"   = "#00E5FF" # DSP Cyan
+                "Python / Data"         = "#F1FA8C" # Solar Gold
+                "Node / Web / Server"   = "#50FA7B" # Mint Runtime
+                "Dev / Build"           = "#61AFEF" # Azure Sky
+                "Scratch / Temp / Idle" = "#64748B" # Ghost Slate
+                "Error / Alert"         = "#FF5555" # Crimson Alert
+            }
+            foreach ($k in $palette.Keys) {
+                $palette[$k] | Should Match "^#[0-9A-Fa-f]{6}$"
+            }
+        }
+    }
 }

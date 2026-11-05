@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     SmartPSTabs - AI-Powered Dynamic Tabs for Windows Terminal.
 
@@ -37,7 +37,8 @@ $publicScripts = @(
     "Get-SmartPSTabsStatus.ps1",
     "Set-SmartPSTabsConfig.ps1",
     "Test-SmartPSTabsAi.ps1",
-    "Set-WindowsTerminalTab.ps1"
+    "Set-WindowsTerminalTab.ps1",
+    "agy.ps1"
 )
 
 foreach ($script in $publicScripts) {
@@ -57,7 +58,8 @@ Export-ModuleMember -Function @(
     "Get-SmartPSTabsStatus",
     "Set-SmartPSTabsConfig",
     "Test-SmartPSTabsAi",
-    "Set-WindowsTerminalTab"
+    "Set-WindowsTerminalTab",
+    "agy"
 )
 
 # Initialize UTF-8 Console and Stream Encoding

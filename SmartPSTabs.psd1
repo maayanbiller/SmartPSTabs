@@ -1,4 +1,4 @@
-﻿# Module manifest for module 'SmartPSTabs'
+# Module manifest for module 'SmartPSTabs'
 
 @{
     RootModule = 'SmartPSTabs.psm1'
@@ -17,7 +17,8 @@
         'Get-SmartPSTabsStatus',
         'Set-SmartPSTabsConfig',
         'Test-SmartPSTabsAi',
-        'Set-WindowsTerminalTab'
+        'Set-WindowsTerminalTab',
+        'agy'
     )
     CmdletsToExport = @()
     VariablesToExport = @()
