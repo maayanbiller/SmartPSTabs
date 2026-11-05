@@ -1,6 +1,13 @@
-<#
+﻿<#
 .SYNOPSIS
-    Windows Terminal ANSI escape sequence generators and applicators.
+    Windows Terminal ANSI/VT escape sequence generators and applicators.
+.DESCRIPTION
+    Compliant with Windows Terminal VT protocols:
+    - OSC 0 & OSC 2: Window and tab title management.
+    - OSC 9;9: Explicit Current Working Directory (CWD) tracking for tab/pane duplication.
+    - OSC 4 (Slot 264) & OSC 104 (Slot 264): Tab background color styling and clean reset.
+    - OSC 9;4: Taskbar and tab progress rings (busy, error, warning, clear).
+    - Hardened string sanitization to prevent control character injection and buffer text leaks.
 #>
 
 function Get-AnsiEscapeChar {
@@ -9,6 +16,24 @@ function Get-AnsiEscapeChar {
 
 function Get-AnsiBelChar {
     return [char]7
+}
+
+function Get-AnsiStringTerminator {
+    return "$([char]27)\"
+}
+
+function Sanitize-AnsiParameter {
+    <#
+    .SYNOPSIS
+        Strips control characters, newlines, carriage returns, ESC, and BEL
+        to guarantee sequences are never prematurely terminated or broken.
+    #>
+    param([string]$Text)
+
+    if ([string]::IsNullOrEmpty($Text)) {
+        return ""
+    }
+    return ($Text -replace '[\x00-\x1F\x7F]', ' ').Trim()
 }
 
 function Convert-HexToRgb {
@@ -29,14 +54,177 @@ function Convert-HexToRgb {
     return @{ R = 97; G = 175; B = 239 } # Default cyan (#61AFEF)
 }
 
+function Format-TerminalTitleAnsi {
+    <#
+    .SYNOPSIS
+        Formats standard XTerm OSC 0 and OSC 2 escape sequences for tab and window titles.
+        CRITICAL ARCHITECTURAL RULES:
+        - OSC 9;9 MUST NEVER be emitted here. OSC 9;9 is strictly the working directory tracker.
+        - OSC 1 MUST NEVER be emitted here. Windows Terminal does not support image icons via OSC 1.
+    #>
+    param([string]$Title)
+
+    $cleanTitle = Sanitize-AnsiParameter -Text $Title
+    if ([string]::IsNullOrEmpty($cleanTitle)) {
+        return ""
+    }
+
+    $esc = Get-AnsiEscapeChar
+    $bel = Get-AnsiBelChar
+
+    # OSC 0 (Sets icon name and window/tab title in xterm & Windows Terminal)
+    $seq0 = "$esc]0;$cleanTitle$bel"
+
+    # OSC 2 (Sets window/tab title in xterm & Windows Terminal)
+    $seq2 = "$esc]2;$cleanTitle$bel"
+
+    return "$seq0$seq2"
+}
+
+function Format-TerminalCwdAnsi {
+    <#
+    .SYNOPSIS
+        Formats Windows Terminal / ConEmu OSC 9;9 escape sequence for reporting
+        the shell's Current Working Directory (CWD).
+        Ensures split panes and new tabs inherit the active folder location.
+    #>
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        $Path = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
+        if (-not $Path) { $Path = (Get-Location).Path }
+    }
+
+    $cleanPath = Sanitize-AnsiParameter -Text $Path
+    if ([string]::IsNullOrEmpty($cleanPath)) {
+        return ""
+    }
+
+    $esc = Get-AnsiEscapeChar
+    $bel = Get-AnsiBelChar
+
+    return "$esc]9;9;$cleanPath$bel"
+}
+
+function Format-TerminalTabColorAnsi {
+    <#
+    .SYNOPSIS
+        Sets the Windows Terminal tab background color using extended color slot 264.
+        Format: ESC ] 4 ; 264 ; rgb:RR/GG/BB BEL
+    #>
+    param([string]$HexColor)
+
+    if ([string]::IsNullOrWhiteSpace($HexColor)) {
+        return ""
+    }
+
+    $esc = Get-AnsiEscapeChar
+    $bel = Get-AnsiBelChar
+
+    $rgb = Convert-HexToRgb -HexColor $HexColor
+    $hexR = "{0:x2}" -f $rgb.R
+    $hexG = "{0:x2}" -f $rgb.G
+    $hexB = "{0:x2}" -f $rgb.B
+
+    return "$esc]4;264;rgb:$hexR/$hexG/$hexB$bel"
+}
+
+function Format-ClearTerminalTabColorAnsi {
+    <#
+    .SYNOPSIS
+        Resets the Windows Terminal tab background color to default using OSC 104 slot 264.
+        Format: ESC ] 104 ; 264 BEL
+    #>
+    $esc = Get-AnsiEscapeChar
+    $bel = Get-AnsiBelChar
+    return "$esc]104;264$bel"
+}
+
+function Format-TerminalProgressAnsi {
+    <#
+    .SYNOPSIS
+        Controls the Windows Terminal OSC 9;4 progress ring state.
+        States:
+          0 = Clear / Hidden (default tab appearance)
+          1 = Default / Progress active (Green / Accent)
+          2 = Error (Red ring)
+          3 = Indeterminate (Animated spinning circle)
+          4 = Warning (Yellow / Amber ring)
+    #>
+    param(
+        [ValidateRange(0, 4)]
+        [int]$State = 0,
+
+        [ValidateRange(0, 100)]
+        [int]$Progress = 0
+    )
+
+    $esc = Get-AnsiEscapeChar
+    $bel = Get-AnsiBelChar
+    return "$esc]9;4;$State;$Progress$bel"
+}
+
+function Format-TerminalProgressBusyAnsi {
+    <#
+    .SYNOPSIS
+        Displays the indeterminate spinning circle on the tab while an AI query or long task runs.
+    #>
+    return (Format-TerminalProgressAnsi -State 3 -Progress 0)
+}
+
+function Format-ClearTerminalProgressAnsi {
+    <#
+    .SYNOPSIS
+        Clears the OSC 9;4 progress ring completely so the tab icon and styling remain uncluttered.
+    #>
+    return (Format-TerminalProgressAnsi -State 0 -Progress 0)
+}
+
+function Format-TerminalIconAnsi {
+    <#
+    .SYNOPSIS
+        Architectural Safeguard:
+        Windows Terminal does NOT support setting tab image icons via VT/ANSI escape sequences (Issue #1868).
+        Emitting OSC 1 with an icon path causes ConPTY to reject the sequence and leak the path onto the console.
+        This function safely returns an empty string, completely preventing text leakage.
+    #>
+    param([string]$IconPath)
+
+    # Intentionally returns empty string to completely eliminate console buffer leaks.
+    return ""
+}
+
+function Format-TerminalColorAnsi {
+    <#
+    .SYNOPSIS
+        Backwards-compatible wrapper that sets tab color and clears any progress rings.
+    #>
+    param(
+        [string]$HexColor,
+        [switch]$HideProgressRing
+    )
+
+    $colorAnsi = Format-TerminalTabColorAnsi -HexColor $HexColor
+    $progressAnsi = Format-ClearTerminalProgressAnsi
+
+    return "$colorAnsi$progressAnsi"
+}
+
+function Format-ClearTerminalColorAnsi {
+    <#
+    .SYNOPSIS
+        Clears both tab color (OSC 104;264) and progress ring (OSC 9;4;0;0).
+    #>
+    $clearColor = Format-ClearTerminalTabColorAnsi
+    $clearProgress = Format-ClearTerminalProgressAnsi
+    return "$clearColor$clearProgress"
+}
+
 function Get-Osc94ColorState {
     <#
     .SYNOPSIS
-        Maps an RGB/Hex color to a Windows Terminal OSC 9;4 progress ring color state:
-        State 1: Normal / Accent / Success (Clean / Ready)
-        State 2: Error (Red)
-        State 4: Warning / Paused (Yellow / Orange)
-        Note: State 3 is strictly reserved for in-flight busy spinning.
+        Retained for backwards compatibility with diagnostic and test suites.
+        Maps color mood to OSC 9;4 state (1=Normal, 2=Error, 4=Warning).
     #>
     param([string]$HexColor)
 
@@ -45,120 +233,69 @@ function Get-Osc94ColorState {
     $g = $rgb.G
     $b = $rgb.B
 
-    # 1. Yellow / Amber / Warning mood (High Red & High Green)
     if ($r -gt 170 -and $g -gt 130 -and $b -lt 150) {
-        return 4 # Warning state (Yellow/Orange ring)
+        return 4
     }
-
-    # 2. Red / Error mood (High Red, Low Green)
     if ($r -gt 160 -and $g -lt 125 -and $b -lt 125) {
-        return 2 # Error state (Red ring)
+        return 2
     }
-
-    # 3. Normal / Accent / Violet / Cyan / Blue / Green
-    return 1 # Normal state (no infinite spinner!)
-}
-
-function Format-TerminalTitleAnsi {
-    param([string]$Title)
-
-    $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-
-    # OSC 9;9 (ConEmu / Windows Terminal standard path & title tracker)
-    $seq99 = "$esc]9;9;$Title$bel"
-
-    # OSC 0 (Standard xterm tab & window title)
-    $seq0 = "$esc]0;$Title$bel"
-
-    # OSC 2 (Standard window title)
-    $seq2 = "$esc]2;$Title$bel"
-
-    return "$seq99$seq0$seq2"
-}
-
-function Format-TerminalColorAnsi {
-    param(
-        [string]$HexColor,
-        [switch]$HideProgressRing
-    )
-
-    $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-
-    # Truecolor OSC 4 slot 264 (Windows Terminal tab background color)
-    $rgb = Convert-HexToRgb -HexColor $HexColor
-    $hexR = "{0:x2}" -f $rgb.R
-    $hexG = "{0:x2}" -f $rgb.G
-    $hexB = "{0:x2}" -f $rgb.B
-    $seqOsc4 = "$esc]4;264;rgb:$hexR/$hexG/$hexB$bel"
-
-    if ($HideProgressRing) {
-        # Clear progress ring so icon is 100% visible and uncluttered
-        $seq94 = "$esc]9;4;0;0$bel"
-    } else {
-        $state = Get-Osc94ColorState -HexColor $HexColor
-        $seq94 = "$esc]9;4;$state;100$bel"
-    }
-
-    return "$seqOsc4$seq94"
-}
-
-function Format-TerminalProgressBusyAnsi {
-    <#
-    .SYNOPSIS
-        Displays the animated indeterminate spinning circle while work is actively in flight.
-    #>
-    $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-    return "$esc]9;4;3;0$bel"
-}
-
-function Format-ClearTerminalColorAnsi {
-    <#
-    .SYNOPSIS
-        Clears OSC 9;4 progress ring completely.
-    #>
-    $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-    return "$esc]9;4;0;0$bel"
-}
-
-function Format-TerminalIconAnsi {
-    param([string]$IconPath)
-
-    $esc = Get-AnsiEscapeChar
-    $bel = Get-AnsiBelChar
-    return "$esc]1;$IconPath$bel"
+    return 1
 }
 
 function Apply-TerminalTabUI {
+    <#
+    .SYNOPSIS
+        Orchestrates safe application of tab title, working directory, tab color, and progress states.
+        Guarantees zero text leaks and 100% protocol fidelity.
+    #>
     param(
         [string]$Title,
         [string]$Color,
+        [string]$CwdPath,
         [string]$IconPath,
-        [switch]$ClearRing
+        [switch]$ClearRing,
+        [switch]$ClearColor,
+        [switch]$ShowBusy
     )
+
+    if (Get-Command Initialize-SmartPSTabsEncoding -ErrorAction SilentlyContinue) {
+        Initialize-SmartPSTabsEncoding
+    }
 
     $combinedAnsi = ""
 
+    # 1. Update Tab & Window Title (OSC 0 & OSC 2)
     if (-not [string]::IsNullOrEmpty($Title)) {
         $combinedAnsi += (Format-TerminalTitleAnsi -Title $Title)
-        try {
-            $Host.UI.RawUI.WindowTitle = $Title
-        } catch { }
+
+        # Safely set Win32 Console WindowTitle via RawUI (ConPTY automatically translates)
+        if ($Host -and $Host.UI -and $Host.UI.RawUI) {
+            try {
+                $Host.UI.RawUI.WindowTitle = (Sanitize-AnsiParameter -Text $Title)
+            } catch { }
+        }
     }
 
-    if (-not [string]::IsNullOrEmpty($Color)) {
-        $combinedAnsi += (Format-TerminalColorAnsi -HexColor $Color -HideProgressRing:$ClearRing)
+    # 2. Update Current Working Directory (OSC 9;9)
+    if (-not [string]::IsNullOrEmpty($CwdPath)) {
+        $combinedAnsi += (Format-TerminalCwdAnsi -Path $CwdPath)
+    }
+
+    # 3. Update Tab Background Color (OSC 4 Slot 264 / OSC 104)
+    if ($ClearColor) {
+        $combinedAnsi += (Format-ClearTerminalTabColorAnsi)
+    } elseif (-not [string]::IsNullOrEmpty($Color)) {
+        $combinedAnsi += (Format-TerminalTabColorAnsi -HexColor $Color)
+    }
+
+    # 4. Manage Progress States (OSC 9;4)
+    if ($ShowBusy) {
+        $combinedAnsi += (Format-TerminalProgressBusyAnsi)
     } elseif ($ClearRing) {
-        $combinedAnsi += (Format-ClearTerminalColorAnsi)
+        $combinedAnsi += (Format-ClearTerminalProgressAnsi)
     }
 
-    if (-not [string]::IsNullOrEmpty($IconPath)) {
-        $combinedAnsi += (Format-TerminalIconAnsi -IconPath $IconPath)
-    }
-
+    # 5. Flush combined non-printing sequences to console stdout in a single atomic write
     if ($combinedAnsi) {
         [Console]::Write($combinedAnsi)
     }

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Forces an immediate dynamic update of the current Windows Terminal tab.
 
@@ -9,14 +9,19 @@
 function Invoke-SmartPSTabsUpdate {
     [CmdletBinding()]
     param(
-        [switch]$Synchronous
+        [switch]$Synchronous,
+        [switch]$Quiet
     )
 
     if (-not $Synchronous) {
-        Write-Host "[SmartPSTabs] Spawning background AI update..." -ForegroundColor Cyan
+        if (-not $Quiet) {
+            Write-Verbose "[SmartPSTabs] Spawning background AI update..."
+        }
         Start-SmartPSTabsBackgroundUpdate -Reason "Manual user invocation" -Force
     } else {
-        Write-Host "[SmartPSTabs] Running synchronous AI update..." -ForegroundColor Cyan
+        if (-not $Quiet) {
+            Write-Verbose "[SmartPSTabs] Running synchronous AI update..."
+        }
 
         $loc = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
         if (-not $loc) { $loc = (Get-Location).Path }
@@ -41,7 +46,12 @@ function Invoke-SmartPSTabsUpdate {
         $data = & $worker $config.Provider $config.ApiKey $config.Model $loc $folderName $gitInfo $recentCmds $lastCmd $iconsDir
         if ($data.Success) {
             $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $data.IconPath
-            Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -IconPath $resolvedIcon
+
+            $global:SmartPSTabs_CurrentTitle = $data.TabName
+            $global:SmartPSTabs_CurrentColor = $data.Color
+            $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
+
+            Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
 
             if ($config.SyncTerminalSettings) {
                 $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
@@ -57,10 +67,14 @@ function Invoke-SmartPSTabsUpdate {
                 Source     = $data.Source
             }
 
-            Write-Host "[SmartPSTabs] Tab updated: '$($data.TabName)' (Color: $($data.Color), Icon: $(Split-Path $resolvedIcon -Leaf))" -ForegroundColor Green
+            if (-not $Quiet) {
+                Write-Verbose "[SmartPSTabs] Tab updated: '$($data.TabName)' (Color: $($data.Color), Icon: $(Split-Path $resolvedIcon -Leaf))"
+            }
             return $global:SmartPSTabs_LastResult
         } else {
-            Write-Warning "[SmartPSTabs] Update failed: $($data.Error)"
+            if (-not $Quiet) {
+                Write-Warning "[SmartPSTabs] Update failed: $($data.Error)"
+            }
         }
     }
 }

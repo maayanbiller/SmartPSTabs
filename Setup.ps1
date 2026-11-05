@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Master Automated Setup & Verification Script for SmartPSTabs.
 
@@ -17,6 +17,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Enforce UTF-8 encoding across console and output streams
+try {
+    if ([Console]::OutputEncoding.CodePage -ne 65001) {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    }
+    if ($global:OutputEncoding.CodePage -ne 65001) {
+        $global:OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    }
+} catch { }
 
 function Write-Header {
     param([string]$Text)
@@ -103,16 +113,16 @@ if ($isAdmin) {
 
 foreach ($dest in $targetPaths) {
     try {
-        if (-not (Test-Path $dest)) {
+        if (-not (Test-Path -LiteralPath $dest)) {
             New-Item -ItemType Directory -Path $dest -Force | Out-Null
         }
 
-        # Copy module files
+        # Copy module files using literal paths to support international characters
         $itemsToCopy = @("SmartPSTabs.psd1", "SmartPSTabs.psm1", "README.md", "Private", "Public", "icons")
         foreach ($item in $itemsToCopy) {
             $srcItem = Join-Path $moduleSource $item
-            if (Test-Path $srcItem) {
-                Copy-Item -Path $srcItem -Destination $dest -Recurse -Force
+            if (Test-Path -LiteralPath $srcItem) {
+                Copy-Item -LiteralPath $srcItem -Destination $dest -Recurse -Force
             }
         }
         Write-Step "OK" "Installed SmartPSTabs into: $dest"

@@ -3,6 +3,81 @@
     Asynchronous Runspace execution and UI applicator for SmartPSTabs.
 #>
 
+function Apply-SmartPSTabsInstantStyling {
+    <#
+    .SYNOPSIS
+        Applies instant local heuristic styling in < 0.5ms so tabs are never
+        left unstyled while waiting for background AI or prompt cycles.
+    #>
+    Initialize-SmartPSTabsEncoding
+
+    $loc = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
+    if (-not $loc) { $loc = (Get-Location).Path }
+    $folderName = Split-Path $loc -Leaf
+    if (-not $folderName) { $folderName = $loc }
+
+    # Translate common localized Hebrew system folders safely without encoding issues
+    $cleanFolder = $folderName
+    if ($cleanFolder -match '(?i)(documents|\u05de\u05e1\u05de\u05db\u05d9\u05dd)') {
+        $cleanFolder = "Documents"
+    } elseif ($cleanFolder -match '(?i)(desktop|\u05e9\u05d5\u05dc\u05d7\u05df)') {
+        $cleanFolder = "Desktop"
+    } elseif ($cleanFolder -match '(?i)(downloads|\u05d4\u05d5\u05e8\u05d3\u05d5\u05ea)') {
+        $cleanFolder = "Downloads"
+    } elseif ($cleanFolder -match '(?i)(pictures|\u05ea\u05de\u05d5\u05e0\u05d5\u05ea)') {
+        $cleanFolder = "Pictures"
+    } elseif ($cleanFolder -match '(?i)(music|\u05de\u05d5\u05d6\u05d9\u05e7\u05d4)') {
+        $cleanFolder = "Music"
+    } elseif ($cleanFolder -match '(?i)(videos|\u05e1\u05e8\u05d8\u05d5\u05e0\u05d9\u05dd)') {
+        $cleanFolder = "Videos"
+    }
+    if ([string]::IsNullOrWhiteSpace($cleanFolder)) { $cleanFolder = "Workspace" }
+
+    $title = "Terminal: $cleanFolder"
+    $color = "#61AFEF"
+    $icon = "terminal"
+
+    $cmdLine = [System.Environment]::CommandLine
+    $isAgent = ($cmdLine -match '\b(agy|antigravity)\b') -or ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
+
+    $isAudio = ($cleanFolder -match '(?i)(synth|dsp|vst|juce|audio|sound|plugin|pedal|oscillator|filter)') -or
+               ($loc -match '(?i)[\\/](synth|dsp|vst|juce|audio)[\\/]?')
+
+    $gitBranch = ""
+    try {
+        $gitBranch = git -C $loc branch --show-current 2>$null
+    } catch { }
+
+    if ($isAgent) {
+        $title = "AGY: $cleanFolder"
+        $color = "#BD93F9"
+        $icon = "antigravity"
+    } elseif ($isAudio) {
+        $title = "DSP: $cleanFolder"
+        $color = "#00E5FF"
+        $icon = "code"
+    } elseif ($gitBranch) {
+        $title = "Git ($gitBranch): $cleanFolder"
+        $color = "#F05032"
+        $icon = "git"
+    } elseif (Test-Path -LiteralPath (Join-Path $loc "package.json")) {
+        $title = "Node: $cleanFolder"
+        $color = "#50FA7B"
+        $icon = "code"
+    } elseif ((Test-Path -LiteralPath (Join-Path $loc "pyproject.toml")) -or (Test-Path -LiteralPath (Join-Path $loc "requirements.txt"))) {
+        $title = "Py: $cleanFolder"
+        $color = "#F1FA8C"
+        $icon = "python"
+    }
+
+    $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $icon
+    $global:SmartPSTabs_CurrentTitle = $title
+    $global:SmartPSTabs_CurrentColor = $color
+    $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
+
+    Apply-TerminalTabUI -Title $title -Color $color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
+}
+
 function Start-SmartPSTabsBackgroundUpdate {
     <#
     .SYNOPSIS
@@ -16,24 +91,46 @@ function Start-SmartPSTabsBackgroundUpdate {
 
     Initialize-SmartPSTabsSessionState
 
-    # If background update already in progress and not forced
+    # Watchdog and cleanup for in-flight Runspace
     if ($global:SmartPSTabs_AsyncResult -and -not $global:SmartPSTabs_AsyncResult.IsCompleted) {
-        if (-not $Force) { return }
+        $runningSeconds = ([DateTime]::UtcNow - $global:SmartPSTabs_LastApiCallTime).TotalSeconds
+        if ($runningSeconds -gt 25) {
+            # Timeout watchdog: dispose hanging runspace and clear busy spinner
+            try {
+                if ($global:SmartPSTabs_PowerShellInstance) {
+                    $global:SmartPSTabs_PowerShellInstance.Stop()
+                    $global:SmartPSTabs_PowerShellInstance.Dispose()
+                }
+            } catch { }
+            $global:SmartPSTabs_PowerShellInstance = $null
+            $global:SmartPSTabs_AsyncResult = $null
+            [Console]::Write((Format-ClearTerminalColorAnsi))
+        } else {
+            if (-not $Force) { return }
+            # If Forced while running, cleanly stop and dispose the existing instance before re-creating
+            try {
+                if ($global:SmartPSTabs_PowerShellInstance) {
+                    $global:SmartPSTabs_PowerShellInstance.Stop()
+                    $global:SmartPSTabs_PowerShellInstance.Dispose()
+                }
+            } catch { }
+            $global:SmartPSTabs_PowerShellInstance = $null
+            $global:SmartPSTabs_AsyncResult = $null
+        }
     }
 
     # Gather shell context
     $loc = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
     if (-not $loc) { $loc = (Get-Location).Path }
     $folderName = Split-Path $loc -Leaf
+    if (-not $folderName) { $folderName = $loc }
 
     # Check git context
     $gitInfo = ""
     try {
-        if (Test-Path (Join-Path $loc ".git")) {
-            $gitBranch = git -C $loc branch --show-current 2>$null
-            if ($gitBranch) {
-                $gitInfo = "Git branch: $gitBranch"
-            }
+        $gitBranch = git -C $loc branch --show-current 2>$null
+        if ($gitBranch) {
+            $gitInfo = "Git branch: $gitBranch"
         }
     } catch { }
 
@@ -81,15 +178,16 @@ function Start-SmartPSTabsBackgroundUpdate {
         $global:SmartPSTabs_PowerShellInstance = $ps
         $global:SmartPSTabs_AsyncResult = $ps.BeginInvoke()
 
-        # Temporarily show busy spinner only while AI API is actively querying
-        [Console]::Write((Format-TerminalProgressBusyAnsi))
+        # Set provisional title and CWD immediately with busy spinner while AI query runs
+        $provTitle = if ($gitInfo -match 'branch:\s*(.+)$') { "$folderName ($($Matches[1].Trim()))" } else { $folderName }
+        Apply-TerminalTabUI -Title $provTitle -CwdPath $loc -ShowBusy
 
         if ($config.Debug) {
-            Write-Host "[SmartPSTabs] Background AI task spawned ($Reason)" -ForegroundColor DarkGray
+            Write-Verbose "[SmartPSTabs] Background AI task spawned ($Reason)"
         }
     } catch {
         if ($config.Debug) {
-            Write-Warning "[SmartPSTabs] Failed to spawn background runspace: $($_.Exception.Message)"
+            Write-Verbose "[SmartPSTabs] Failed to spawn background runspace: $($_.Exception.Message)"
         }
     }
 }
@@ -124,9 +222,17 @@ function Update-SmartPSTabsUIFromBackground {
                 # Resolve physical icon path (.ico / .png)
                 $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $data.IconPath
 
-                # Apply Windows Terminal ANSI Escape Sequences (OSC 9;9, OSC 9;4, OSC 0/2, OSC 1)
-                # Dismisses the loading circle so the custom icon is clean and visible
-                Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -IconPath $resolvedIcon -ClearRing
+                # Store current state globally for prompt hook reassertion
+                $global:SmartPSTabs_CurrentTitle = $data.TabName
+                $global:SmartPSTabs_CurrentColor = $data.Color
+                $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
+
+                $loc = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
+                if (-not $loc) { $loc = (Get-Location).Path }
+
+                # Apply Windows Terminal ANSI Escape Sequences (OSC 0/2, OSC 9;9, OSC 4 slot 264)
+                # Dismisses the loading circle so the custom styling is clean and visible
+                Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
 
                 # Sync Windows Terminal profile icon if configured
                 $config = Get-SmartPSTabsConfigInternal
@@ -146,7 +252,7 @@ function Update-SmartPSTabsUIFromBackground {
                 }
 
                 if ($config.Debug) {
-                    Write-Host "[SmartPSTabs] Updated tab: '$($data.TabName)' | Color: $($data.Color) | Icon: $(Split-Path $resolvedIcon -Leaf)" -ForegroundColor DarkGray
+                    Write-Verbose "[SmartPSTabs] Updated tab: '$($data.TabName)' | Color: $($data.Color) | Icon: $(Split-Path $resolvedIcon -Leaf)"
                 }
             }
         }

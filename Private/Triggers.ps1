@@ -38,6 +38,22 @@ function Initialize-SmartPSTabsSessionState {
     if ($null -eq $global:SmartPSTabs_InitialUpdateDone) {
         $global:SmartPSTabs_InitialUpdateDone = $false
     }
+
+    if ($null -eq $global:SmartPSTabs_CurrentTitle) {
+        $global:SmartPSTabs_CurrentTitle = ""
+    }
+
+    if ($null -eq $global:SmartPSTabs_CurrentColor) {
+        $global:SmartPSTabs_CurrentColor = ""
+    }
+
+    if ($null -eq $global:SmartPSTabs_CurrentIcon) {
+        $global:SmartPSTabs_CurrentIcon = ""
+    }
+
+    if ($null -eq $global:SmartPSTabs_TitlePinned) {
+        $global:SmartPSTabs_TitlePinned = $false
+    }
 }
 
 function Test-SmartPSTabsTrigger {
@@ -56,6 +72,11 @@ function Test-SmartPSTabsTrigger {
         ShouldTrigger = $false
         Reason        = ""
         IsRateLimited = $false
+    }
+
+    # If user pinned the title manually, do not auto-trigger
+    if ($global:SmartPSTabs_TitlePinned) {
+        return $result
     }
 
     # Detect if a new command was executed since last check
@@ -117,7 +138,7 @@ function Test-SmartPSTabsTrigger {
     }
 
     # D) Check if agy is running as a child process of THIS specific tab ($PID)
-    if (-not $agentTrigger) {
+    if (-not $agentTrigger -and $newCommandExecuted) {
         try {
             $childAgy = Get-CimInstance Win32_Process -Filter "ParentProcessId = $PID and Name = 'agy.exe'" -ErrorAction SilentlyContinue
             if ($childAgy) {

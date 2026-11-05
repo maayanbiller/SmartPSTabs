@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Configures SmartPSTabs settings and persists them across PowerShell sessions.
 #>

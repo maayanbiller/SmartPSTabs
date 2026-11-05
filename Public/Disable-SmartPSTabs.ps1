@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Disables SmartPSTabs and restores the original PowerShell prompt function.
 #>

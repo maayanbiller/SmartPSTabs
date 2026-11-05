@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     SmartPSTabs - AI-Powered Dynamic Tabs for Windows Terminal.
 
@@ -60,8 +60,11 @@ Export-ModuleMember -Function @(
     "Set-WindowsTerminalTab"
 )
 
+# Initialize UTF-8 Console and Stream Encoding
+Initialize-SmartPSTabsEncoding
+
 # Initialize Session State on Import
 Initialize-SmartPSTabsSessionState
 
-# Automatically enable prompt hook upon import
-Enable-SmartPSTabs
+# Automatically enable prompt hook silently upon import
+Enable-SmartPSTabs -Quiet

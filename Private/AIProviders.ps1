@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Cloud AI provider integrations (Google Gemini & OpenAI) for SmartPSTabs.
+    Cloud AI provider integrations (Google Gemini & OpenAI) with robust offline heuristics for SmartPSTabs.
 #>
 
 function Get-SmartPSTabsAIWorkerScript {
@@ -24,6 +24,14 @@ function Get-SmartPSTabsAIWorkerScript {
         # Ensure TLS 1.2 for .NET Framework in Windows PowerShell 5.1
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 
+        # Enforce UTF-8 streams inside the background runspace
+        $OutputEncoding = [System.Text.Encoding]::UTF8
+        try {
+            if ([Console]::OutputEncoding.CodePage -ne 65001) {
+                [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+            }
+        } catch { }
+
         $result = @{
             Success   = $false
             TabName   = ""
@@ -45,7 +53,7 @@ function Get-SmartPSTabsAIWorkerScript {
             else { $Provider = "Fallback" }
         }
 
-        # Construct System & User Prompt
+        # Construct System & User Prompt with explicit Bilingual/Hebrew handling guidelines
         $prompt = @"
 Analyze this active developer shell session and generate a dynamic personality for Windows Terminal.
 Session Context:
@@ -56,10 +64,16 @@ Session Context:
 - Recent Command History:
 $(if ($RecentCommands) { $RecentCommands } else { '(None yet)' })
 
+Bilingual & International Context Guidelines:
+- The user operates in bilingual / international environments (e.g., Hebrew Windows OneDrive folders like 'מסמכים' for Documents, university projects, or bilingual codebases).
+- If encountering standard localized folders like 'מסמכים', interpret them correctly as 'Documents' (e.g. 'BGU Documents', 'Personal Docs').
+- Generate clean, concise, professional English titles (or appropriate transliteration/context) reflecting the actual task or workspace.
+- Never output question marks '???' or mangle non-ASCII characters.
+
 Output Requirements:
 You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
 {
-  "tab_name": "A short, clever, contextual 2-4 word title describing the current task (e.g., 'DSP Synth Filter', 'Agy Codebase Refactor', 'Vite React Server', 'Git Rebase Fix', 'Docker Compose Up'). CRITICAL: Do NOT use any unicode or UTF-8 emojis or icons in tab_name.",
+  "tab_name": "A short, clever, contextual 2-4 word title describing the current task (e.g., 'DSP Synth Filter', 'Agy Codebase Refactor', 'Vite React Server', 'Git Rebase Fix', 'Personal Docs'). CRITICAL: Do NOT use any unicode or UTF-8 emojis or icons in tab_name.",
   "color": "A hex color code representing the mood/task. Follow these semantic rules:
     - If working with 'agy' or AI agents: MUST be '#BD93F9' (Cosmic Violet).
     - If working with Git: MUST be '#F05032' (Flame Orange).
@@ -81,22 +95,24 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
 
         # Call Gemini
         if (($Provider -eq "Gemini" -or $Provider -eq "Auto") -and -not [string]::IsNullOrEmpty($geminiKey)) {
-            $candidateModels = @("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-flash-latest")
+            $candidateModels = @("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
             if ($Model -and $Provider -eq "Gemini") { $candidateModels = @($Model) + $candidateModels }
 
             foreach ($m in $candidateModels) {
                 $url = "https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${geminiKey}"
-                $body = @{
+                $bodyObj = @{
                     contents = @(@{ parts = @(@{ text = $prompt }) })
                     generationConfig = @{
                         responseMimeType = "application/json"
                         temperature = 0.4
                         maxOutputTokens = 1024
                     }
-                } | ConvertTo-Json -Depth 5
+                }
+                $bodyJson = $bodyObj | ConvertTo-Json -Depth 5
+                $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($bodyJson)
 
                 try {
-                    $response = Invoke-RestMethod -Uri $url -Method Post -Body $body -ContentType "application/json" -TimeoutSec 6
+                    $response = Invoke-RestMethod -Uri $url -Method Post -Body $bodyBytes -ContentType "application/json; charset=utf-8" -TimeoutSec 6
                     if ($response.candidates -and $response.candidates[0].content.parts[0].text) {
                         $rawJson = $response.candidates[0].content.parts[0].text
                         $result.Provider = "Gemini"
@@ -117,19 +133,21 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
             $headers = @{
                 "Authorization" = "Bearer $openAiKey"
             }
-            $body = @{
+            $bodyObj = @{
                 model = $openAiModel
                 messages = @(
-                    @{ role = "system"; content = "You are a concise terminal assistant that returns strict JSON with keys 'tab_name', 'color', 'icon_path'. Never use emojis." },
+                    @{ role = "system"; content = "You are a concise terminal assistant that returns strict JSON with keys 'tab_name', 'color', 'icon_path'. Support bilingual and Hebrew directory names (e.g., 'מסמכים' -> Documents) cleanly without question marks. Never use emojis." },
                     @{ role = "user"; content = $prompt }
                 )
                 response_format = @{ type = "json_object" }
                 temperature = 0.4
                 max_tokens = 500
-            } | ConvertTo-Json -Depth 5
+            }
+            $bodyJson = $bodyObj | ConvertTo-Json -Depth 5
+            $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($bodyJson)
 
             try {
-                $response = Invoke-RestMethod -Uri $url -Method Post -Headers $headers -Body $body -ContentType "application/json" -TimeoutSec 8
+                $response = Invoke-RestMethod -Uri $url -Method Post -Headers $headers -Body $bodyBytes -ContentType "application/json; charset=utf-8" -TimeoutSec 8
                 if ($response.choices -and $response.choices[0].message.content) {
                     $rawJson = $response.choices[0].message.content
                     $result.Provider = "OpenAI"
@@ -151,17 +169,33 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                 $parsed = ConvertFrom-Json -InputObject $jsonToParse
                 
                 if ($parsed.tab_name) {
-                    # Strip any accidental unicode emojis just in case
-                    $result.TabName = ($parsed.tab_name -replace '[\uD800-\uDBFF][\uDC00-\uDFFF]', '' -replace '[^\u0000-\u007F]+', '').Trim()
-                    if ([string]::IsNullOrWhiteSpace($result.TabName)) {
-                        $result.TabName = $parsed.tab_name
+                    $cleanName = [string]$parsed.tab_name
+                    # Remove ANSI escape sequences
+                    $cleanName = [regex]::Replace($cleanName, "\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\].*?(?:\x07|\x1B\\))", "")
+                    # Remove surrogate pair emojis (astral plane)
+                    $cleanName = [regex]::Replace($cleanName, "[\uD800-\uDBFF][\uDC00-\uDFFF]", "")
+                    # Remove BMP emojis, dingbats, variation selectors, zero-width joiners
+                    $cleanName = [regex]::Replace($cleanName, "[\u200B-\u200D\uFE00-\uFE0F\u2600-\u27BF]", "")
+                    # Remove control characters
+                    $cleanName = [regex]::Replace($cleanName, "[\x00-\x1F\x7F]", "")
+                    # Normalize whitespace
+                    $cleanName = [regex]::Replace($cleanName, "\s+", " ").Trim()
+
+                    if ([string]::IsNullOrWhiteSpace($cleanName)) {
+                        $cleanName = $parsed.tab_name.Trim()
                     }
+                    $result.TabName = $cleanName
                 }
                 if ($parsed.color) {
-                    $result.Color = $parsed.color
+                    $cleanColor = [string]$parsed.color.Trim()
+                    if ($cleanColor -match '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$') {
+                        $result.Color = $cleanColor
+                    } else {
+                        $result.Color = "#61AFEF"
+                    }
                 }
                 if ($parsed.icon_path) {
-                    $result.IconPath = $parsed.icon_path
+                    $result.IconPath = [string]$parsed.icon_path.Trim()
                 }
                 $result.Success = $true
             } catch {
@@ -169,30 +203,114 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
             }
         }
 
-        # Fallback Heuristics if API call failed or no API key available
-        if (-not $result.Success) {
+        # Fallback Heuristics if API call failed, no key available, or rate limited
+        if (-not $result.Success -or [string]::IsNullOrWhiteSpace($result.TabName)) {
             $result.Source = "Fallback"
             $result.Success = $true
 
-            if ($LastCommand -match '\b(agy|gemini|claude|copilot|antigravity)\b') {
-                $result.TabName = "Agent: $FolderName"
-                $result.Color = "#BD93F9" # Purple
+            # 1. Translate known Hebrew Windows special folders safely without encoding issues
+            $cleanFolder = $FolderName
+            if ($cleanFolder -match '(?i)(documents|\u05de\u05e1\u05de\u05db\u05d9\u05dd)') {
+                $cleanFolder = "Documents"
+            } elseif ($cleanFolder -match '(?i)(desktop|\u05e9\u05d5\u05dc\u05d7\u05df)') {
+                $cleanFolder = "Desktop"
+            } elseif ($cleanFolder -match '(?i)(downloads|\u05d4\u05d5\u05e8\u05d3\u05d5\u05ea)') {
+                $cleanFolder = "Downloads"
+            } elseif ($cleanFolder -match '(?i)(pictures|\u05ea\u05de\u05d5\u05e0\u05d5\u05ea)') {
+                $cleanFolder = "Pictures"
+            } elseif ($cleanFolder -match '(?i)(music|\u05de\u05d5\u05d6\u05d9\u05e7\u05d4)') {
+                $cleanFolder = "Music"
+            } elseif ($cleanFolder -match '(?i)(videos|\u05e1\u05e8\u05d8\u05d5\u05e0\u05d9\u05dd)') {
+                $cleanFolder = "Videos"
+            }
+            if ([string]::IsNullOrWhiteSpace($cleanFolder)) {
+                $cleanFolder = "Workspace"
+            }
+
+            # Combined context for heuristic matching
+            $allContext = "$LastCommand `n $RecentCommands `n $Path"
+
+            # 2. Antigravity / AI Agent session detection
+            $isAgent = ($allContext -match '\b(agy|antigravity|gemini|claude|copilot|cursor|chatgpt)\b') -or
+                       ($Path -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
+
+            # 3. Audio / DSP / Synth / VST project detection
+            $isAudioSynth = ($allContext -match '(?i)\b(synth|dsp|vst|vst3|clap|juce|audio|faust|csound|supercollider|maxmsp|pedal|oscillator|filter|midi|wav)\b') -or
+                            ($FolderName -match '(?i)(synth|dsp|vst|juce|audio|sound|plugin|pedal|oscillator|filter)')
+
+            if (-not $isAudioSynth -and (Test-Path -LiteralPath $Path)) {
+                try {
+                    $hasAudio = [bool](Get-ChildItem -LiteralPath $Path -Filter "*.*" -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Extension -match '(?i)^\.(vst3|clap|juce|csd|pd|dsp|wav)$' } |
+                        Select-Object -First 1)
+                    if ($hasAudio) { $isAudioSynth = $true }
+                } catch { }
+            }
+
+            # 4. Git repository & branch detection
+            $branchName = ""
+            if ($GitInfo -match 'branch:\s*([^\r\n]+)') {
+                $branchName = $matches[1].Trim()
+            }
+
+            # 5. Python / Virtual Environment / Data Science detection
+            $isPython = ($allContext -match '\b(python|pytest|pip|conda|poetry|uv|venv|jupyter|ipython|pandas|torch|scipy|numpy)\b')
+            if (-not $isPython -and (Test-Path -LiteralPath $Path)) {
+                try {
+                    $hasPy = [bool](Get-ChildItem -LiteralPath $Path -ErrorAction SilentlyContinue |
+                        Where-Object { $_.Name -match '(?i)^(pyproject\.toml|requirements\.txt|Pipfile|environment\.ya?ml|setup\.py|\.venv|venv)$' } |
+                        Select-Object -First 1)
+                    if ($hasPy) { $isPython = $true }
+                } catch { }
+            }
+
+            # 6. Node / React / Web / Frontend detection
+            $isNode = ($allContext -match '\b(npm|npx|node|yarn|pnpm|bun|vite|next|react|webpack|tailwind|eslint)\b')
+            $nodeName = ""
+            if (Test-Path -LiteralPath $Path) {
+                $pkgPath = Join-Path $Path "package.json"
+                if (Test-Path -LiteralPath $pkgPath) {
+                    $isNode = $true
+                    try {
+                        $pkgRaw = [System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8)
+                        $pkgJson = $pkgRaw | ConvertFrom-Json
+                        if ($pkgJson.name) { $nodeName = [string]$pkgJson.name }
+                    } catch { }
+                } elseif (-not $isNode) {
+                    try {
+                        $hasNode = [bool](Get-ChildItem -LiteralPath $Path -ErrorAction SilentlyContinue |
+                            Where-Object { $_.Name -match '(?i)^(node_modules|tsconfig\.json|vite\.config|next\.config)$' } |
+                            Select-Object -First 1)
+                        if ($hasNode) { $isNode = $true }
+                    } catch { }
+                }
+            }
+
+            # Apply priority fallback heuristic classification
+            if ($isAgent) {
+                $result.TabName = "AGY: $cleanFolder"
+                $result.Color = "#BD93F9" # Cosmic Violet
                 $result.IconPath = "antigravity"
-            } elseif ($GitInfo) {
-                $result.TabName = "Git: $FolderName"
-                $result.Color = "#F05032" # Git Orange
+            } elseif ($isAudioSynth) {
+                $result.TabName = "DSP: $cleanFolder"
+                $result.Color = "#00E5FF" # Cyan Neon
+                $result.IconPath = "code"
+            } elseif ($branchName) {
+                $result.TabName = "Git ($branchName): $cleanFolder"
+                $result.Color = "#F05032" # Flame Orange
                 $result.IconPath = "git"
-            } elseif ($LastCommand -match '\b(python|pytest|pip|conda)\b') {
-                $result.TabName = "Py: $FolderName"
-                $result.Color = "#3572A5" # Python Blue
+            } elseif ($isPython) {
+                $result.TabName = "Py: $cleanFolder"
+                $result.Color = "#F1FA8C" # Solar Yellow
                 $result.IconPath = "python"
-            } elseif ($LastCommand -match '\b(npm|node|yarn|pnpm|bun)\b') {
-                $result.TabName = "Node: $FolderName"
-                $result.Color = "#50FA7B" # Green
+            } elseif ($isNode) {
+                $nodeLabel = if ($nodeName) { $nodeName } else { $cleanFolder }
+                $result.TabName = "Node: $nodeLabel"
+                $result.Color = "#50FA7B" # Emerald Green
                 $result.IconPath = "code"
             } else {
-                $result.TabName = "Terminal: $FolderName"
-                $result.Color = "#61AFEF" # Cyan
+                $result.TabName = "Terminal: $cleanFolder"
+                $result.Color = "#61AFEF" # Azure Sky
                 $result.IconPath = "terminal"
             }
         }

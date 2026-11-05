@@ -1,4 +1,4 @@
-# Module manifest for module 'SmartPSTabs'
+﻿# Module manifest for module 'SmartPSTabs'
 
 @{
     RootModule = 'SmartPSTabs.psm1'

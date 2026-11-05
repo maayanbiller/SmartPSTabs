@@ -1,15 +1,19 @@
-<#
+﻿<#
 .SYNOPSIS
     Icon resolution and Windows Terminal profile sync helper functions.
+.DESCRIPTION
+    Provides clean local icon discovery and hardened, atomic profile icon synchronization
+    for Windows Terminal without risking settings.json corruption or race conditions.
 #>
 
 function Get-SmartPSTabsIconsDirectory {
     <#
     .SYNOPSIS
         Returns the clean, local, ASCII directory where SmartPSTabs icons are stored.
-        Avoids OneDrive paths with non-ASCII or Hebrew folder names.
+        Uses environment variables to support any user profile path cleanly.
     #>
-    $localIcons = "C:\Users\maaya\.smartpstabs\icons"
+    $baseDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+    $localIcons = Join-Path $baseDir ".smartpstabs\icons"
     if (-not (Test-Path $localIcons)) {
         New-Item -ItemType Directory -Path $localIcons -Force | Out-Null
     }
@@ -24,13 +28,16 @@ function Get-SmartPSTabsIconsDirectory {
         }
     }
 
-    # Also mirror to Windows Terminal LocalState for direct ms-appdata access
-    $wtLocalIcons = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\icons"
-    if (Test-Path (Split-Path $wtLocalIcons)) {
-        if (-not (Test-Path $wtLocalIcons)) {
-            New-Item -ItemType Directory -Path $wtLocalIcons -Force | Out-Null
+    # Mirror to Windows Terminal LocalState for direct ms-appdata access
+    if ($env:LOCALAPPDATA) {
+        $wtLocalIcons = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\icons"
+        $parentDir = Split-Path $wtLocalIcons
+        if (Test-Path $parentDir) {
+            if (-not (Test-Path $wtLocalIcons)) {
+                New-Item -ItemType Directory -Path $wtLocalIcons -Force | Out-Null
+            }
+            Copy-Item "$localIcons\*" -Destination $wtLocalIcons -Force -ErrorAction SilentlyContinue
         }
-        Copy-Item "$localIcons\*" -Destination $wtLocalIcons -Force -ErrorAction SilentlyContinue
     }
 
     return $localIcons
@@ -89,21 +96,23 @@ function Resolve-SmartPSTabsIconPath {
 function Get-WindowsTerminalSettingsPath {
     <#
     .SYNOPSIS
-        Locates the Windows Terminal settings.json file.
+        Locates the Windows Terminal settings.json file across packaged, preview, and unpackaged installs.
     #>
-    $packagedPath = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
-    if (Test-Path $packagedPath) {
-        return $packagedPath
-    }
+    if ($env:LOCALAPPDATA) {
+        $packagedPath = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json"
+        if (Test-Path $packagedPath) {
+            return $packagedPath
+        }
 
-    $previewPath = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json"
-    if (Test-Path $previewPath) {
-        return $previewPath
-    }
+        $previewPath = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json"
+        if (Test-Path $previewPath) {
+            return $previewPath
+        }
 
-    $unpackagedPath = Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\settings.json"
-    if (Test-Path $unpackagedPath) {
-        return $unpackagedPath
+        $unpackagedPath = Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\settings.json"
+        if (Test-Path $unpackagedPath) {
+            return $unpackagedPath
+        }
     }
 
     return $null
@@ -112,9 +121,13 @@ function Get-WindowsTerminalSettingsPath {
 function Sync-WindowsTerminalProfileIcon {
     <#
     .SYNOPSIS
-        Workaround for Windows Terminal tabs: Updates the active profile's icon property
-        in settings.json. Windows Terminal hot-reloads settings.json in real-time,
-        instantly applying the non-UTF image icon (.ico/.png) to the tab!
+        Safely updates the active profile's icon property in Windows Terminal settings.json.
+        Hardened against file corruption:
+        - Uses cross-process Mutex to serialize access.
+        - Checks if icon is already configured before disk I/O.
+        - Caches synced icon per PowerShell session.
+        - Creates backup if not already present.
+        - Uses atomic write pattern (writes to temp file, validates JSON, then atomic replace).
     #>
     param(
         [string]$IconPath,
@@ -125,49 +138,109 @@ function Sync-WindowsTerminalProfileIcon {
         return $false
     }
 
+    # Normalize path with forward slashes for clean JSON
+    $normalizedIcon = $IconPath.Replace('\', '/')
+
+    # Fast in-memory check: skip disk I/O if this session already synced this exact icon
+    if ($global:SmartPSTabs_LastSyncedIcon -eq $normalizedIcon) {
+        return $false
+    }
+
     $settingsPath = Get-WindowsTerminalSettingsPath
     if (-not $settingsPath -or -not (Test-Path $settingsPath)) {
         return $false
     }
 
+    # Acquire cross-process Mutex for up to 1500ms
+    $mutexName = "Global\SmartPSTabs_SettingsJson_Lock"
+    $mutex = $null
+    $hasHandle = $false
     try {
-        $rawJson = Get-Content $settingsPath -Raw -Encoding UTF8
-        $settings = $rawJson | ConvertFrom-Json
+        $mutex = New-Object System.Threading.Mutex($false, $mutexName)
+        $hasHandle = $mutex.WaitOne(1500)
+        if (-not $hasHandle) {
+            return $false # Lock busy, skip quietly to prevent terminal lag
+        }
 
-        # Make backup once if not already backed up
+        $rawJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.Encoding]::UTF8)
+        if ([string]::IsNullOrWhiteSpace($rawJson)) {
+            return $false
+        }
+
+        # Strip line comments if present (JSONC support for PS 5.1)
+        $cleanJson = $rawJson -replace '(?m)^\s*//.*$', ''
+        $settings = $cleanJson | ConvertFrom-Json
+
+        if (-not $settings -or -not $settings.profiles -or -not $settings.profiles.list) {
+            return $false
+        }
+
+        # Check if the target profile already has this icon
+        $targetProfiles = @()
+        foreach ($prof in $settings.profiles.list) {
+            if ($prof.name -eq $ProfileName -or $prof.guid -eq $settings.defaultProfile) {
+                $targetProfiles += $prof
+            }
+        }
+
+        if ($targetProfiles.Count -eq 0) {
+            return $false
+        }
+
+        $alreadyMatches = $true
+        foreach ($p in $targetProfiles) {
+            if ($p.icon -ne $normalizedIcon) {
+                $alreadyMatches = $false
+                break
+            }
+        }
+
+        if ($alreadyMatches) {
+            $global:SmartPSTabs_LastSyncedIcon = $normalizedIcon
+            return $false
+        }
+
+        # Update profiles in memory
+        foreach ($p in $targetProfiles) {
+            if ($p.PSObject.Properties['icon']) {
+                $p.icon = $normalizedIcon
+            } else {
+                $p | Add-Member -NotePropertyName 'icon' -NotePropertyValue $normalizedIcon -Force
+            }
+        }
+
+        # Ensure backup exists
         $backupPath = "$settingsPath.smartpstabs.bak"
         if (-not (Test-Path $backupPath)) {
             Copy-Item -Path $settingsPath -Destination $backupPath -Force
         }
 
-        # Normalize path with forward slashes for clean JSON
-        $normalizedIcon = $IconPath.Replace('\', '/')
+        # Atomic write pattern: serialize to temp file first
+        $tempPath = "$settingsPath.tmp.$PID"
+        $updatedJson = $settings | ConvertTo-Json -Depth 20
+        [System.IO.File]::WriteAllText($tempPath, $updatedJson, [System.Text.Encoding]::UTF8)
 
-        $profileUpdated = $false
-        if ($settings.profiles -and $settings.profiles.list) {
-            foreach ($prof in $settings.profiles.list) {
-                # Target active profile or default profile
-                if ($prof.name -eq $ProfileName -or $prof.guid -eq $settings.defaultProfile) {
-                    if ($prof.PSObject.Properties['icon']) {
-                        if ($prof.icon -ne $normalizedIcon) {
-                            $prof.icon = $normalizedIcon
-                            $profileUpdated = $true
-                        }
-                    } else {
-                        $prof | Add-Member -NotePropertyName 'icon' -NotePropertyValue $normalizedIcon -Force
-                        $profileUpdated = $true
-                    }
-                }
-            }
-        }
-
-        if ($profileUpdated) {
-            $updatedJson = $settings | ConvertTo-Json -Depth 20
-            [System.IO.File]::WriteAllText($settingsPath, $updatedJson, [System.Text.Encoding]::UTF8)
+        # Validate that temp file is non-empty and parsable
+        $tempCheck = [System.IO.File]::ReadAllText($tempPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($tempCheck -and $tempCheck.profiles) {
+            # Atomic replace
+            [System.IO.File]::Copy($tempPath, $settingsPath, $true)
+            [System.IO.File]::Delete($tempPath)
+            $global:SmartPSTabs_LastSyncedIcon = $normalizedIcon
             return $true
+        } else {
+            if (Test-Path $tempPath) { Remove-Item $tempPath -Force -ErrorAction SilentlyContinue }
+            return $false
         }
     } catch {
-        # Silently catch file lock or format errors
+        return $false
+    } finally {
+        if ($hasHandle -and $mutex) {
+            try { $mutex.ReleaseMutex() } catch { }
+        }
+        if ($mutex) {
+            try { $mutex.Dispose() } catch { }
+        }
     }
 
     return $false

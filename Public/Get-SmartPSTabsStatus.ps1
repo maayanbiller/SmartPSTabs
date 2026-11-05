@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Returns detailed diagnostics and live status of SmartPSTabs.
 #>
