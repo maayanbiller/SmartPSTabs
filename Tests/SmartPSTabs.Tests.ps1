@@ -83,7 +83,7 @@ Assert-Condition "Title ANSI contains OSC 2"   ($titleAnsi.Contains("$esc]2;DSP 
 # Color: OSC 9;4 and TrueColor OSC 4
 $purpleColor = "#BD93F9" # Agent purple
 $purpleState = Get-Osc94ColorState -HexColor $purpleColor
-Assert-Condition "Agent Purple maps to OSC 9;4 Indeterminate State (3)" ($purpleState -eq 3)
+Assert-Condition "Agent Purple maps to OSC 9;4 Normal State (1) avoiding infinite spinner" ($purpleState -eq 1)
 
 $redColor = "#FF5555" # Error red
 $redState = Get-Osc94ColorState -HexColor $redColor
@@ -94,8 +94,11 @@ $yellowState = Get-Osc94ColorState -HexColor $yellowColor
 Assert-Condition "Warning Yellow maps to OSC 9;4 Warning State (4)" ($yellowState -eq 4)
 
 $colorAnsi = Format-TerminalColorAnsi -HexColor $purpleColor
-Assert-Condition "Color ANSI contains OSC 9;4" ($colorAnsi.Contains("$esc]9;4;3;100$bel"))
+Assert-Condition "Color ANSI contains OSC 9;4 Normal State (1)" ($colorAnsi.Contains("$esc]9;4;1;100$bel"))
 Assert-Condition "Color ANSI contains Truecolor OSC 4 slot 264" ($colorAnsi.Contains("$esc]4;264;rgb:bd/93/f9$bel"))
+
+$busyAnsi = Format-TerminalProgressBusyAnsi
+Assert-Condition "Progress Busy Ansi contains OSC 9;4;3;0 spinner" ($busyAnsi.Contains("$esc]9;4;3;0$bel"))
 
 # Icon: OSC 1
 $iconAnsi = Format-TerminalIconAnsi -IconPath "C:\Icons\antigravity.ico"

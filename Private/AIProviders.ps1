@@ -60,8 +60,20 @@ Output Requirements:
 You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
 {
   "tab_name": "A short, clever, contextual 2-4 word title describing the current task (e.g., 'DSP Synth Filter', 'Agy Codebase Refactor', 'Vite React Server', 'Git Rebase Fix', 'Docker Compose Up'). CRITICAL: Do NOT use any unicode or UTF-8 emojis or icons in tab_name.",
-  "color": "A hex color code representing the mood/task (e.g., '#BD93F9' for AI/agent work, '#00E5FF' for audio/creative, '#50FA7B' for tests/success, '#FF5555' for debugging/errors, '#FFB86C' for configs/scripts, '#8BE9FD' for web/react)",
-  "icon_path": "An icon keyword identifier or image path for a non-UTF image icon. Choose one of: ['antigravity', 'agent', 'terminal', 'python', 'git', 'code']. CRITICAL: Do NOT use UTF-8 emojis."
+  "color": "A hex color code representing the mood/task. Follow these semantic rules:
+    - If working with 'agy' or AI agents: MUST be '#BD93F9' (Cosmic Violet).
+    - If working with Git: MUST be '#F05032' (Flame Orange).
+    - If working with Python / Data: MUST be '#F1FA8C' (Solar Yellow).
+    - If working with Audio / DSP / Synths: MUST be '#00E5FF' (Cyan Neon).
+    - If debugging / errors: MUST be '#FF5555' (Crimson Alert).
+    - If cloud / web / node: MUST be '#61AFEF' (Azure Sky) or '#50FA7B' (Emerald Green).",
+  "icon_path": "An icon keyword identifier. Choose from:
+    - If working with 'agy' or AI agents: MUST be 'antigravity'.
+    - If working with Git: 'git'.
+    - If working with Python: 'python'.
+    - If coding / building / synths: 'code' or 'antigravity'.
+    - Otherwise: 'terminal' or 'agent'.
+    CRITICAL: Do NOT use UTF-8 emojis."
 }
 "@
 

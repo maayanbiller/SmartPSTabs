@@ -4,15 +4,42 @@
 #>
 
 function Get-SmartPSTabsIconsDirectory {
+    <#
+    .SYNOPSIS
+        Returns the clean, local, ASCII directory where SmartPSTabs icons are stored.
+        Avoids OneDrive paths with non-ASCII or Hebrew folder names.
+    #>
+    $localIcons = "C:\Users\maaya\.smartpstabs\icons"
+    if (-not (Test-Path $localIcons)) {
+        New-Item -ItemType Directory -Path $localIcons -Force | Out-Null
+    }
+
+    # Ensure bundled icons are copied over
     $moduleRoot = Split-Path $PSScriptRoot -Parent
-    $iconsDir = Join-Path $moduleRoot "icons"
-    return $iconsDir
+    $bundled = Join-Path $moduleRoot "icons"
+    if (Test-Path $bundled) {
+        $existingCount = (Get-ChildItem $localIcons -Filter "*.ico" -ErrorAction SilentlyContinue).Count
+        if ($existingCount -lt 4) {
+            Copy-Item "$bundled\*" -Destination $localIcons -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Also mirror to Windows Terminal LocalState for direct ms-appdata access
+    $wtLocalIcons = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\icons"
+    if (Test-Path (Split-Path $wtLocalIcons)) {
+        if (-not (Test-Path $wtLocalIcons)) {
+            New-Item -ItemType Directory -Path $wtLocalIcons -Force | Out-Null
+        }
+        Copy-Item "$localIcons\*" -Destination $wtLocalIcons -Force -ErrorAction SilentlyContinue
+    }
+
+    return $localIcons
 }
 
 function Resolve-SmartPSTabsIconPath {
     <#
     .SYNOPSIS
-        Resolves an icon identifier or path to an absolute physical .ico or .png file.
+        Resolves an icon identifier or keyword to an absolute physical .ico or .png file.
     #>
     param(
         [string]$IconIdentifier,
@@ -26,7 +53,6 @@ function Resolve-SmartPSTabsIconPath {
         $IconIdentifier = "antigravity"
     }
 
-    # Clean up identifier
     $id = $IconIdentifier.Trim().ToLower()
 
     # If it's already an absolute or relative path that exists
@@ -51,7 +77,7 @@ function Resolve-SmartPSTabsIconPath {
         }
     }
 
-    # Fallback to antigravity.ico
+    # Default fallback to antigravity.ico
     $fallbackIco = Join-Path $iconsDir "antigravity.ico"
     if (Test-Path $fallbackIco) {
         return $fallbackIco
@@ -108,13 +134,13 @@ function Sync-WindowsTerminalProfileIcon {
         $rawJson = Get-Content $settingsPath -Raw -Encoding UTF8
         $settings = $rawJson | ConvertFrom-Json
 
-        # Make backup once per session if not already backed up
+        # Make backup once if not already backed up
         $backupPath = "$settingsPath.smartpstabs.bak"
         if (-not (Test-Path $backupPath)) {
             Copy-Item -Path $settingsPath -Destination $backupPath -Force
         }
 
-        # Normalize path for JSON (use forward slashes for clean WT compatibility)
+        # Normalize path with forward slashes for clean JSON
         $normalizedIcon = $IconPath.Replace('\', '/')
 
         $profileUpdated = $false
@@ -122,8 +148,13 @@ function Sync-WindowsTerminalProfileIcon {
             foreach ($prof in $settings.profiles.list) {
                 # Target active profile or default profile
                 if ($prof.name -eq $ProfileName -or $prof.guid -eq $settings.defaultProfile) {
-                    if ($prof.icon -ne $normalizedIcon) {
-                        $prof.icon = $normalizedIcon
+                    if ($prof.PSObject.Properties['icon']) {
+                        if ($prof.icon -ne $normalizedIcon) {
+                            $prof.icon = $normalizedIcon
+                            $profileUpdated = $true
+                        }
+                    } else {
+                        $prof | Add-Member -NotePropertyName 'icon' -NotePropertyValue $normalizedIcon -Force
                         $profileUpdated = $true
                     }
                 }
@@ -131,13 +162,12 @@ function Sync-WindowsTerminalProfileIcon {
         }
 
         if ($profileUpdated) {
-            # Convert back to JSON and write
             $updatedJson = $settings | ConvertTo-Json -Depth 20
             [System.IO.File]::WriteAllText($settingsPath, $updatedJson, [System.Text.Encoding]::UTF8)
             return $true
         }
     } catch {
-        # Silently fail if settings file is locked or invalid JSON
+        # Silently catch file lock or format errors
     }
 
     return $false

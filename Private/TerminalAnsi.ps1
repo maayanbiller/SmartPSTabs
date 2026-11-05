@@ -33,10 +33,10 @@ function Get-Osc94ColorState {
     <#
     .SYNOPSIS
         Maps an RGB/Hex color to a Windows Terminal OSC 9;4 progress ring color state:
-        State 1: Normal / Success (Green/Theme Accent)
+        State 1: Normal / Accent / Success (Clean / Ready)
         State 2: Error (Red)
-        State 3: Indeterminate / Pulsing (Purple / Violet / Cyan)
         State 4: Warning / Paused (Yellow / Orange)
+        Note: State 3 is strictly reserved for in-flight busy spinning.
     #>
     param([string]$HexColor)
 
@@ -50,25 +50,16 @@ function Get-Osc94ColorState {
         return 4 # Warning state (Yellow/Orange ring)
     }
 
-    # 2. Purple / Violet / Cyan / Agent mood (e.g. #BD93F9, #7C4DFF, #00E5FF)
-    if (($r -gt 120 -and $b -gt 160) -or ($g -gt 160 -and $b -gt 180)) {
-        return 3 # Indeterminate state (Pulsing violet/cyan spinner ring)
-    }
-
-    # 3. Red / Error mood (High Red, Low Green)
+    # 2. Red / Error mood (High Red, Low Green)
     if ($r -gt 160 -and $g -lt 125 -and $b -lt 125) {
         return 2 # Error state (Red ring)
     }
 
-    # 4. Normal / Success / Blue / Green mood
-    return 1 # Normal state
+    # 3. Normal / Accent / Violet / Cyan / Blue / Green
+    return 1 # Normal state (no infinite spinner!)
 }
 
 function Format-TerminalTitleAnsi {
-    <#
-    .SYNOPSIS
-        Formats OSC 9;9 (Windows Terminal CWD/Title) as well as OSC 0 and OSC 2.
-    #>
     param([string]$Title)
 
     $esc = Get-AnsiEscapeChar
@@ -87,19 +78,13 @@ function Format-TerminalTitleAnsi {
 }
 
 function Format-TerminalColorAnsi {
-    <#
-    .SYNOPSIS
-        Formats OSC 9;4 color sequence and Truecolor OSC 4 slot 264.
-    #>
-    param([string]$HexColor)
+    param(
+        [string]$HexColor,
+        [switch]$HideProgressRing
+    )
 
     $esc = Get-AnsiEscapeChar
     $bel = Get-AnsiBelChar
-
-    $state = Get-Osc94ColorState -HexColor $HexColor
-
-    # OSC 9;4 for colors (ConEmu / Windows Terminal progress ring color)
-    $seq94 = "$esc]9;4;$state;100$bel"
 
     # Truecolor OSC 4 slot 264 (Windows Terminal tab background color)
     $rgb = Convert-HexToRgb -HexColor $HexColor
@@ -108,43 +93,51 @@ function Format-TerminalColorAnsi {
     $hexB = "{0:x2}" -f $rgb.B
     $seqOsc4 = "$esc]4;264;rgb:$hexR/$hexG/$hexB$bel"
 
-    return "$seq94$seqOsc4"
+    if ($HideProgressRing) {
+        # Clear progress ring so icon is 100% visible and uncluttered
+        $seq94 = "$esc]9;4;0;0$bel"
+    } else {
+        $state = Get-Osc94ColorState -HexColor $HexColor
+        $seq94 = "$esc]9;4;$state;100$bel"
+    }
+
+    return "$seqOsc4$seq94"
 }
 
-function Format-TerminalIconAnsi {
+function Format-TerminalProgressBusyAnsi {
     <#
     .SYNOPSIS
-        Formats OSC 1 (Change Icon) sequence with the non-UTF icon file path or identifier.
+        Displays the animated indeterminate spinning circle while work is actively in flight.
     #>
-    param([string]$IconPath)
-
     $esc = Get-AnsiEscapeChar
     $bel = Get-AnsiBelChar
-
-    # OSC 1 (Xterm / ConEmu icon identifier escape sequence)
-    return "$esc]1;$IconPath$bel"
+    return "$esc]9;4;3;0$bel"
 }
 
 function Format-ClearTerminalColorAnsi {
     <#
     .SYNOPSIS
-        Clears OSC 9;4 and resets tab color.
+        Clears OSC 9;4 progress ring completely.
     #>
     $esc = Get-AnsiEscapeChar
     $bel = Get-AnsiBelChar
     return "$esc]9;4;0;0$bel"
 }
 
+function Format-TerminalIconAnsi {
+    param([string]$IconPath)
+
+    $esc = Get-AnsiEscapeChar
+    $bel = Get-AnsiBelChar
+    return "$esc]1;$IconPath$bel"
+}
+
 function Apply-TerminalTabUI {
-    <#
-    .SYNOPSIS
-        Emits the ANSI escape sequences directly to the terminal stdout stream
-        and updates the window title.
-    #>
     param(
         [string]$Title,
         [string]$Color,
-        [string]$IconPath
+        [string]$IconPath,
+        [switch]$ClearRing
     )
 
     $combinedAnsi = ""
@@ -157,7 +150,9 @@ function Apply-TerminalTabUI {
     }
 
     if (-not [string]::IsNullOrEmpty($Color)) {
-        $combinedAnsi += (Format-TerminalColorAnsi -HexColor $Color)
+        $combinedAnsi += (Format-TerminalColorAnsi -HexColor $Color -HideProgressRing:$ClearRing)
+    } elseif ($ClearRing) {
+        $combinedAnsi += (Format-ClearTerminalColorAnsi)
     }
 
     if (-not [string]::IsNullOrEmpty($IconPath)) {

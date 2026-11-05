@@ -81,6 +81,9 @@ function Start-SmartPSTabsBackgroundUpdate {
         $global:SmartPSTabs_PowerShellInstance = $ps
         $global:SmartPSTabs_AsyncResult = $ps.BeginInvoke()
 
+        # Temporarily show busy spinner only while AI API is actively querying
+        [Console]::Write((Format-TerminalProgressBusyAnsi))
+
         if ($config.Debug) {
             Write-Host "[SmartPSTabs] Background AI task spawned ($Reason)" -ForegroundColor DarkGray
         }
@@ -122,7 +125,8 @@ function Update-SmartPSTabsUIFromBackground {
                 $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $data.IconPath
 
                 # Apply Windows Terminal ANSI Escape Sequences (OSC 9;9, OSC 9;4, OSC 0/2, OSC 1)
-                Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -IconPath $resolvedIcon
+                # Dismisses the loading circle so the custom icon is clean and visible
+                Apply-TerminalTabUI -Title $data.TabName -Color $data.Color -IconPath $resolvedIcon -ClearRing
 
                 # Sync Windows Terminal profile icon if configured
                 $config = Get-SmartPSTabsConfigInternal

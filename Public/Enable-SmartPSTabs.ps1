@@ -8,7 +8,13 @@
 #>
 function Enable-SmartPSTabs {
     [CmdletBinding()]
-    param()
+    param(
+        [switch]$Quiet
+    )
+
+    if ($global:SmartPSTabs_Enabled) {
+        return
+    }
 
     # Capture original prompt function if not already saved
     if (-not $global:SmartPSTabs_OriginalPrompt) {
@@ -43,5 +49,7 @@ function Enable-SmartPSTabs {
         }
     }
 
-    Write-Host "[SmartPSTabs] Dynamic tab management enabled. Prompt hook active." -ForegroundColor Cyan
+    if (-not $Quiet) {
+        Write-Host "[SmartPSTabs] Dynamic tab management enabled. Prompt hook active." -ForegroundColor Cyan
+    }
 }

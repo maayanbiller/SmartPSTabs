@@ -85,12 +85,46 @@ function Test-SmartPSTabsTrigger {
     # 2. Condition 2: Command Volume (5 new commands executed since last update)
     $commandVolumeTrigger = ($global:CommandCounter -ge 5)
 
-    # 3. Condition 3: Agent Interaction (last executed command contains CLI tools like agy)
+    # 3. Condition 3: Agent Interaction (CLI tools like agy, gemini, claude, copilot, antigravity)
     $agentTrigger = $false
-    if ($newCommandExecuted -and $lastCommandLine) {
-        if ($lastCommandLine -match '\b(agy|gemini|claude|copilot|antigravity)\b') {
+
+    # A) Check interactive command line from Get-History
+    if ($newCommandExecuted -and $lastCommandLine -match '\b(agy|gemini|claude|copilot|antigravity)\b') {
+        $agentTrigger = $true
+    }
+
+    # B) Check persistent PSReadLine history when a new command was executed
+    if (-not $agentTrigger -and $newCommandExecuted) {
+        try {
+            $histPath = (Get-PSReadLineOption).HistorySavePath
+            if ($histPath -and (Test-Path $histPath)) {
+                $lastLine = Get-Content $histPath -Tail 1 -ErrorAction SilentlyContinue
+                if ($lastLine -match '\b(agy|gemini|claude|copilot|antigravity)\b') {
+                    $agentTrigger = $true
+                    $lastCommandLine = $lastLine
+                }
+            }
+        } catch { }
+    }
+
+    # C) Check session startup commandline (catches tabs spawned with 'agy')
+    if (-not $agentTrigger) {
+        $cmdLine = [System.Environment]::CommandLine
+        if ($cmdLine -match '\b(agy|antigravity)\b') {
             $agentTrigger = $true
+            $lastCommandLine = "Session launched with agy"
         }
+    }
+
+    # D) Check if agy is running as a child process of THIS specific tab ($PID)
+    if (-not $agentTrigger) {
+        try {
+            $childAgy = Get-CimInstance Win32_Process -Filter "ParentProcessId = $PID and Name = 'agy.exe'" -ErrorAction SilentlyContinue
+            if ($childAgy) {
+                $agentTrigger = $true
+                $lastCommandLine = "Active agy child process in this tab"
+            }
+        } catch { }
     }
 
     # 4. Condition 4: Path Change ($PWD has changed)
