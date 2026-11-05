@@ -17,7 +17,7 @@ function Set-SmartPSTabsConfig {
 
         [bool]$SyncTerminalSettings,
 
-        [bool]$Debug
+        [switch]$EnableDebug
     )
 
     $current = Get-SmartPSTabsConfigInternal
@@ -38,8 +38,8 @@ function Set-SmartPSTabsConfig {
     if ($PSBoundParameters.ContainsKey('SyncTerminalSettings')) {
         $current.SyncTerminalSettings = $SyncTerminalSettings
     }
-    if ($PSBoundParameters.ContainsKey('Debug')) {
-        $current.Debug = $Debug
+    if ($PSBoundParameters.ContainsKey('EnableDebug')) {
+        $current.Debug = [bool]$EnableDebug
     }
 
     $cfgPath = Get-SmartPSTabsConfigFile
