@@ -2,108 +2,111 @@
 
 > **Intelligent, Dynamic Tab Management for Windows Terminal powered by Cloud AI (Google Gemini & OpenAI)**
 
-`SmartPSTabs` is a PowerShell module designed specifically for **Windows Terminal**. It dynamically updates your active tab's **title**, **color**, and **icon** based on what you are doing in your shell session.
+`SmartPSTabs` is a PowerShell module engineered specifically for **Windows Terminal**. It dynamically updates your active tab's **title**, **color**, and **iconography** based on your ongoing developer shell activity.
 
-It runs in an asynchronous **PowerShell background Runspace**, ensuring **zero lag, zero freezing, and instant prompt responsiveness**.
-
----
-
-## Key Features
-
-### 1. Smart Activity Triggers
-Hooks safely into your PowerShell `prompt` function without modifying or breaking existing prompt customizations (such as Git status, themes, or custom paths). An AI update is only requested when **at least ONE** of the following conditions is met:
-
-1. **New Session Window**: The shell session started within the last 3 minutes.
-2. **Command Volume**: The user has executed 5 commands since the last update (tracked via `$global:CommandCounter`).
-3. **Agent Interaction**: The last executed command (checked via `Get-History -Count 1`) contains agent CLI tools like `agy`, `gemini`, `claude`, etc.
-4. **Path Change**: The working directory (`$PWD`) has changed.
-
-### 2. Zero-Lag Background Execution (Runspaces)
-The module never uses heavy process-based background jobs that cause console stutter. Instead, it leverages **in-process .NET Runspaces** (`[System.Management.Automation.PowerShell]::Create().BeginInvoke()`).
-- Background worker execution returns in `< 1ms` to the interactive prompt.
-- Network API calls and JSON parsing occur entirely on background threadpool threads.
-- When the job finishes, the results are applied asynchronously on the next prompt render.
-
-### 3. Intelligent Cloud AI Outputs
-Sends current directory, folder name, recent command history, last command, and git branch to the Cloud AI model. The API returns a strict JSON object:
-```json
-{
-  "tab_name": "DSP Synth Engine",
-  "color": "#00E5FF",
-  "icon_path": "antigravity"
-}
-```
-- **Tab Name**: Short, clever, 2–4 words reflecting your current task. **No UTF-8 emojis**.
-- **Color**: Contextual RGB/Hex color code.
-- **Icon**: Non-UTF icon identifier or physical file path (`.ico` / `.png`). Bundles Antigravity, Agent, Terminal, Git, Python, and Code badges.
-
-### 4. Rate Limiting Safety
-Enforces a hard **15-second cooldown** (`$global:SmartPSTabs_CooldownSeconds = 15`) and active-job guards. Even if you rapid-fire commands, run tight scripts, or hit Enter repeatedly, the API is never flooded.
-
-### 5. Windows Terminal ANSI Sequences & Icon Workaround
-- **Titles**: Emits `OSC 9;9` (`\e]9;9;<Title>\a`), `OSC 0` (`\e]0;<Title>\a`), and `OSC 2` (`\e]2;<Title>\a`), as well as `$Host.UI.RawUI.WindowTitle`.
-- **Colors**: Emits `OSC 9;4` (`\e]9;4;<State>;100\a`) to color Windows Terminal's tab header ring (States: 1=Normal/Green/Blue, 2=Error/Red, 3=Indeterminate/Purple/Cyan, 4=Warning/Yellow) and Truecolor `OSC 4` slot 264 (`\e]4;264;rgb:R/G/B\a`).
-- **Icons (Non-UTF Workaround)**:
-  - Emits `OSC 1` (`\e]1;<Path>\a`) with the resolved physical `.ico` / `.png` file path.
-  - Features real-time **Windows Terminal `settings.json` Profile Sync**: Automatically updates the active profile's `"icon"` property to the resolved raster image. Windows Terminal hot-reloads `settings.json` instantly, switching the tab icon dynamically without requiring emojis!
+It executes asynchronously using **PowerShell background Runspaces**, guaranteeing **zero lag, zero command-line freezing, and instant prompt responsiveness**.
 
 ---
 
-## Installation & Setup
+## 🎨 The 8-Color Semantic Taxonomy & Design Concept
 
-### 1. Import the Module
-In your PowerShell console (or add to `$PROFILE`):
+Every tab color has a deliberate cognitive purpose, allowing you to instantly identify workspace context across multiple open tabs at a single glance:
 
-```powershell
-Import-Module "C:\Users\maaya\Projects\SmartPSTabs"
-```
-
-To auto-load on every new terminal session:
-```powershell
-# In $PROFILE
-Import-Module "C:\Users\maaya\Projects\SmartPSTabs"
-```
-
-### 2. Configure API Keys
-The module automatically detects existing environment variables:
-- `GEMINI_API_KEY` (Google Gemini)
-- `OPENAI_API_KEY` (OpenAI)
-
-You can also explicitly set or switch providers:
-```powershell
-# Use Gemini
-Set-SmartPSTabsConfig -Provider Gemini -ApiKey "YOUR_GEMINI_KEY"
-
-# Use OpenAI
-Set-SmartPSTabsConfig -Provider OpenAI -ApiKey "YOUR_OPENAI_KEY"
-
-# Adjust cooldown (e.g. 20 seconds)
-Set-SmartPSTabsConfig -CooldownSeconds 20
-```
-
-Settings are persisted across sessions in `~/.smartpstabs/config.json`.
+| Color | Hex | Name | Semantic Purpose & Activity |
+| :---: | :---: | :--- | :--- |
+| 🟣 | `#BD93F9` | **Cosmic Violet** | **AI Agent / Antigravity (`agy`)** — Signifies autonomous agent tasks, deep LLM reasoning, and interactive prompt sessions. |
+| 🟠 | `#F05032` | **Git Ember** | **Git / Version Control** — Indicates repository operations, active branches, commits, rebases, and PR reviews. |
+| 🔵 | `#00E5FF` | **DSP Cyan** | **Audio / DSP / Synthesizers** — High-frequency cyan reserved for audio engineering, JUCE, VST/CLAP plugins, and Faust DSP. |
+| 🟡 | `#F1FA8C` | **Solar Gold** | **Python / Data Science** — High-contrast warmth for PyTorch, NumPy, Jupyter, and Python environments. |
+| 🟢 | `#50FA7B` | **Mint Runtime** | **Dev Servers / Live Watchers** — Represents active runtimes, Vite, Next.js, Node.js, and background servers. |
+| 🔷 | `#61AFEF` | **Azure Sky** | **Dev / Build / PowerShell** — Clean, focused default workspace for compiling, testing, and general shell work. |
+| 🔘 | `#64748B` | **Ghost Slate** | **Sandboxes / Temp / Scratchpads** — Subdued neutral tone for temporary directories and scratch work so they don't distract. |
+| 🔴 | `#FF5555` | **Crimson Alert** | **Errors / Exit Failures** — Immediate visual alert when a build fails or an abnormal exit code is detected. |
 
 ---
 
-## Cmdlet Reference
+## 🏷️ The 3-Token Title Taxonomy
+
+Tab titles adhere to a compact 3-token taxonomy (maximum 18–20 characters) rendered crisply by Windows Terminal's DirectWrite engine:
+
+```
+[Glyph] [DOMAIN_TAG]: [ContextLeaf] [(Status)]
+```
+
+### Examples:
+- 🤖 `AGY: SmartTabs` (Cosmic Violet)
+- 🌿 `GIT: SmartPSTabs (main)` (Git Ember)
+- 🎧 `DSP: FilterPlugin` (DSP Cyan)
+- 🐍 `PY: WavTorch` (Solar Gold)
+- 📦 `NODE: WebApp (3000)` (Mint Runtime)
+- ⚡ `DEV: BuildEngine` (Azure Sky)
+- 📂 `BOX: Scratchpad` (Ghost Slate)
+
+---
+
+## 🚀 Key Architectural Innovations
+
+### 1. First-Class Native `agy` Command Wrapper
+When running interactive CLI tools like `agy`:
+- **Pre-Execution Hook**: Instantly applies `🤖 AGY: <Folder>` and `#BD93F9` *before* the child process spawns (< 0.5ms).
+- **Clean Console Handoff**: Yields standard input, output, and cursor 100% cleanly to `agy.exe`.
+- **Post-Execution Hook**: Clears progress rings and immediately re-evaluates the tab styling when the agent exits.
+
+### 2. Elimination of Stuck Loading Spinners
+- Tabs are styled **instantly and synchronously** (< 0.5ms) using local heuristics upon every prompt.
+- Background AI queries refine the title and color silently in the background **without ever emitting open-ended indeterminate spinners (`OSC 9;4;3;0`)**.
+- Every prompt render emits `OSC 9;4;0;0` to guarantee that external commands or aborted tasks never leave an orphaned progress circle.
+
+### 3. DirectWrite Per-Tab Iconography
+- Windows Terminal does not support setting per-tab raster icons (.ico/.png) via ANSI escape sequences (GitHub Issue #1868). Mutating `settings.json` dynamically alters the profile globally across all tabs.
+- `SmartPSTabs` sets the base profile icon in `settings.json` permanently to `antigravity.ico`, ensuring all new PowerShell tabs start with Antigravity branding.
+- Dynamic per-tab iconography is provided via high-definition **DirectWrite Unicode glyphs and badges** embedded directly into the tab title string (`OSC 0` / `OSC 2`).
+
+### 4. Zero Keystroke Injection & Tab Safety
+- Keystroke injection (`SendKeys`) is completely eliminated. Active REPLs, interactive CLI agents, and text editors are protected against input stream corruption.
+- Triggers use **session-isolated in-memory state** ($PID, $ExecutionContext, session-local history), completely eliminating cross-tab history contamination.
+
+---
+
+## 📦 Installation & Setup
+
+### Automated Setup
+From this directory, run:
+```powershell
+.\Setup.cmd
+```
+Or directly in PowerShell:
+```powershell
+.\Setup.ps1
+```
+
+The script automatically:
+1. Configures ExecutionPolicy to `RemoteSigned`.
+2. Installs `SmartPSTabs` into your PowerShell module directories.
+3. Sets up `$PROFILE` to import `SmartPSTabs` automatically on every new tab.
+4. Verifies Cloud AI credentials (`GEMINI_API_KEY` or `OPENAI_API_KEY`).
+5. Configures Windows Terminal's default profile icon to `antigravity.ico`.
+6. Executes all 40 automated unit and integration tests.
+
+---
+
+## 🔄 Activating on Tabs
+
+- **New Tabs & Restored Sessions**: Every new tab, split pane (`Alt+Shift+D`), or restored session (`reopen-all`) automatically initializes `SmartPSTabs` from line 0.
+- **Already-Open Idle Tabs**: Simply switch to any idle tab and press `Enter` or run `. $PROFILE`.
+- **Active Agent Sessions**: Tabs currently executing `agy` are safely protected from interference and will adopt `SmartPSTabs` styling the moment they return to a prompt.
+
+---
+
+## 🛠️ Cmdlet Reference
 
 | Cmdlet | Description |
 | :--- | :--- |
 | `Enable-SmartPSTabs` | Hooks the prompt function and activates dynamic tab tracking. |
 | `Disable-SmartPSTabs [-ResetTab]` | Restores your original prompt function and cleans up background tasks. |
-| `Invoke-SmartPSTabsUpdate [-Synchronous]` | Manually triggers an immediate AI analysis and tab update. |
-| `Get-SmartPSTabsStatus` | Displays real-time diagnostics: session age, command counter, cooldown, active provider, last applied tab name, color, and icon. |
-| `Set-SmartPSTabsConfig` | Configures provider, API key, model, cooldown, profile sync, and debug logging. |
+| `Invoke-SmartPSTabsUpdate [-Synchronous]` | Triggers an immediate AI analysis and tab update. |
+| `Get-SmartPSTabsStatus` | Displays diagnostics: session age, command counter, cooldown, active provider, and last applied tab styling. |
+| `Set-SmartPSTabsConfig` | Configures provider, API key, model, cooldown, and debug logging. |
 | `Test-SmartPSTabsAi` | Tests the Cloud AI connection and prints raw JSON + generated ANSI sequences. |
-| `Set-WindowsTerminalTab` | Directly sets tab title, color, and icon via ANSI codes without calling AI. |
-
----
-
-## Testing
-
-Run the included automated test suite:
-
-```powershell
-powershell.exe -ExecutionPolicy Bypass -File "C:\Users\maaya\Projects\SmartPSTabs\Tests\SmartPSTabs.Tests.ps1"
-```
-All 38 test assertions verify trigger conditions, cooldown safety, ANSI escape strings, runspace execution speed, and live API connectivity.
+| `Set-WindowsTerminalTab` | Manually overrides tab title and color via ANSI codes. |
+| `agy` | Native wrapper that launches `agy.exe` with automatic tab styling hooks. |
