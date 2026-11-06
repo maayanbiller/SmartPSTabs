@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Master Automated Setup & Verification Script for SmartPSTabs.
 
@@ -219,6 +219,15 @@ if (Test-Path $wtPackagePath) {
     if (-not (Test-Path $backupPath)) {
         Copy-Item -Path $wtPackagePath -Destination $backupPath -Force
         Write-Step "OK" "Created backup of settings.json at $backupPath"
+    }
+    try {
+        Import-Module (Join-Path $moduleSource "SmartPSTabs.psd1") -Force
+        . (Join-Path $moduleSource "Private\IconHelper.ps1")
+        $agyLogo = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity-logo"
+        $null = Sync-WindowsTerminalProfileIcon -IconPath $agyLogo
+        Write-Step "OK" "Configured official Antigravity icon in Windows Terminal settings.json ($agyLogo)"
+    } catch {
+        Write-Step "WARN" "Could not sync icon to settings.json: $($_.Exception.Message)"
     }
 } else {
     Write-Step "INFO" "Windows Terminal settings file will be configured upon first launch."

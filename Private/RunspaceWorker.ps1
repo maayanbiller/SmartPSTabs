@@ -33,18 +33,9 @@ function Apply-SmartPSTabsInstantStyling {
     }
     if ([string]::IsNullOrWhiteSpace($cleanFolder)) { $cleanFolder = "Workspace" }
 
-    # Glyphs using ConvertFromUtf32 for PS 5.1 runtime safety
-    $gAgent = [char]::ConvertFromUtf32(0x1F916) # Robot
-    $gGit   = [char]::ConvertFromUtf32(0x1F33F) # Branch
-    $gAudio = [char]::ConvertFromUtf32(0x1F3A7) # Headphone
-    $gPy    = [char]::ConvertFromUtf32(0x1F40D) # Snake
-    $gNode  = [char]::ConvertFromUtf32(0x1F4E6) # Package
-    $gDev   = [char]::ConvertFromUtf32(0x26A1)  # Voltage
-    $gBox   = [char]::ConvertFromUtf32(0x1F4C2) # Folder
-
-    $title = "$gDev DEV: $cleanFolder"
+    $title = "DEV: $cleanFolder"
     $color = "#61AFEF"
-    $icon = "terminal"
+    $icon = "antigravity"
 
     $cmdLine = [System.Environment]::CommandLine
     $isAgent = ($cmdLine -match '\b(agy|antigravity)\b') -or ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
@@ -58,27 +49,27 @@ function Apply-SmartPSTabsInstantStyling {
     } catch { }
 
     if ($isAgent) {
-        $title = "$gAgent AGY: $cleanFolder"
+        $title = "AGY: $cleanFolder"
         $color = "#BD93F9" # Cosmic Violet
         $icon = "antigravity"
     } elseif ($isAudio) {
-        $title = "$gAudio DSP: $cleanFolder"
+        $title = "DSP: $cleanFolder"
         $color = "#00E5FF" # Cyan Neon
         $icon = "code"
     } elseif ($gitBranch) {
-        $title = "$gGit GIT: $cleanFolder ($gitBranch)"
+        $title = "GIT: $cleanFolder ($gitBranch)"
         $color = "#F05032" # Flame Orange
         $icon = "git"
     } elseif (Test-Path -LiteralPath (Join-Path $loc "package.json")) {
-        $title = "$gNode NODE: $cleanFolder"
+        $title = "NODE: $cleanFolder"
         $color = "#50FA7B" # Mint Runtime
         $icon = "code"
     } elseif ((Test-Path -LiteralPath (Join-Path $loc "pyproject.toml")) -or (Test-Path -LiteralPath (Join-Path $loc "requirements.txt"))) {
-        $title = "$gPy PY: $cleanFolder"
+        $title = "PY: $cleanFolder"
         $color = "#F1FA8C" # Solar Gold
         $icon = "python"
     } elseif ($cleanFolder -match '(?i)(temp|scratch|sandbox|box|test)') {
-        $title = "$gBox BOX: $cleanFolder"
+        $title = "BOX: $cleanFolder"
         $color = "#64748B" # Ghost Slate
         $icon = "terminal"
     }
@@ -89,6 +80,11 @@ function Apply-SmartPSTabsInstantStyling {
     $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
 
     Apply-TerminalTabUI -Title $title -Color $color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
+
+    $config = Get-SmartPSTabsConfigInternal
+    if ($config.SyncTerminalSettings) {
+        $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
+    }
 }
 
 function Start-SmartPSTabsBackgroundUpdate {
@@ -249,6 +245,11 @@ function Update-SmartPSTabsUIFromBackground {
                 # Apply Windows Terminal ANSI Escape Sequences (OSC 0/2, OSC 9;9, OSC 4 slot 264)
                 # Guarantees progress ring is cleared (OSC 9;4;0;0)
                 Apply-TerminalTabUI -Title $finalTitle -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
+
+                $config = Get-SmartPSTabsConfigInternal
+                if ($config.SyncTerminalSettings) {
+                    $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
+                }
 
                 # Record last successful state
                 $global:SmartPSTabs_LastResult = @{

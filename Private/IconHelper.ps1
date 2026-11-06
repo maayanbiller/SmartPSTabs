@@ -4,53 +4,42 @@
 .DESCRIPTION
     Provides clean local icon discovery and hardened, atomic profile icon synchronization
     for Windows Terminal without risking settings.json corruption or race conditions.
+    Uses the official extracted Google Antigravity multi-resolution .ico/.png assets
+    and strictly enforces zero UTF-8 emojis in tab titles.
 #>
 
-function Get-SmartPSTabsGlyph {
+function Strip-SmartPSTabsEmojis {
     <#
     .SYNOPSIS
-        Maps activity keywords, domain tags, or icon identifiers to crisp Unicode emojis/glyphs
-        rendered natively by Windows Terminal's DirectWrite engine.
+        Removes any UTF-8 emojis, astral-plane surrogate pairs, dingbats, and variation selectors
+        from a title while preserving all standard ASCII and Hebrew/international characters.
     #>
-    param(
-        [string]$Identifier,
-        [string]$Context = ""
-    )
+    param([string]$Text)
 
-    $combined = "$Identifier $Context".ToLower()
-
-    if ($combined -match '\b(agy|antigravity|agent|bot|ai|gemini|claude)\b') {
-        return [char]::ConvertFromUtf32(0x1F916) # Robot (Agent / agy)
-    }
-    if ($combined -match '\b(git|branch|commit|merge|rebase|pr|repo)\b') {
-        return [char]::ConvertFromUtf32(0x1F33F) # Branch / Herb (Git)
-    }
-    if ($combined -match '\b(synth|dsp|vst|audio|sound|midi|plugin|pedal|oscillator|filter)\b') {
-        return [char]::ConvertFromUtf32(0x1F3A7) # Headphone (Audio / DSP)
-    }
-    if ($combined -match '\b(py|python|pip|conda|torch|pandas|jupyter)\b') {
-        return [char]::ConvertFromUtf32(0x1F40D) # Snake (Python)
-    }
-    if ($combined -match '\b(node|npm|npx|yarn|pnpm|bun|vite|react|web|server|pkg)\b') {
-        return [char]::ConvertFromUtf32(0x1F4E6) # Package (Node / Web)
-    }
-    if ($combined -match '\b(err|error|fail|crash|alert|crimson)\b') {
-        return [char]::ConvertFromUtf32(0x1F6A8) # Alert (Error / Exit Failure)
-    }
-    if ($combined -match '\b(scratch|temp|sandbox|box|doc|documents|folder|dir)\b') {
-        return [char]::ConvertFromUtf32(0x1F4C2) # Folder (Scratch / Temp)
-    }
-    if ($combined -match '\b(code|build|rust|c\+\+|c#|dotnet|java|go|dev)\b') {
-        return [char]::ConvertFromUtf32(0x26A1)  # Voltage / Code
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return ""
     }
 
-    return [char]::ConvertFromUtf32(0x26A1)      # Default Voltage
+    $clean = $Text
+    # Strip ANSI sequences
+    $clean = [regex]::Replace($clean, '\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\].*?(?:\x07|\x1B\\))', '')
+    # Strip surrogate pairs (astral plane emojis like 🤖, 🚀, 🌿, 🎧, 🐍)
+    $clean = [regex]::Replace($clean, '[\uD800-\uDBFF][\uDC00-\uDFFF]', '')
+    # Strip BMP dingbats, variation selectors, zero-width joiners, miscellaneous symbols
+    $clean = [regex]::Replace($clean, '[\u200B-\u200D\uFE00-\uFE0F\u2600-\u27BF]', '')
+    # Strip control characters
+    $clean = [regex]::Replace($clean, '[\x00-\x1F\x7F]', '')
+    # Normalize whitespace
+    $clean = [regex]::Replace($clean, '\s+', ' ').Trim()
+
+    return $clean
 }
 
 function Format-SmartPSTabsTitleWithGlyph {
     <#
     .SYNOPSIS
-        Formats a tab title with its semantic glyph prefix while preserving brevity.
+        Sanitizes a tab title and guarantees zero UTF-8 emojis are present.
+        Retained for backwards compatibility with callers.
     #>
     param(
         [string]$Title,
@@ -58,29 +47,14 @@ function Format-SmartPSTabsTitleWithGlyph {
         [string]$IconIdentifier = ""
     )
 
-    if ([string]::IsNullOrWhiteSpace($Title)) {
-        return ""
-    }
-
-    $cleanTitle = $Title.Trim()
-
-    # Check if title already starts with an emoji / glyph
-    if ($cleanTitle -match '^[\uD800-\uDBFF][\uDC00-\uDFFF]' -or $cleanTitle -match '^[\u2600-\u27BF]') {
-        return $cleanTitle
-    }
-
-    if (-not $Glyph) {
-        $Glyph = Get-SmartPSTabsGlyph -Identifier $IconIdentifier -Context $cleanTitle
-    }
-
-    return "$Glyph $cleanTitle"
+    return (Strip-SmartPSTabsEmojis -Text $Title)
 }
 
 function Get-SmartPSTabsIconsDirectory {
     <#
     .SYNOPSIS
         Returns the clean, local, ASCII directory where SmartPSTabs icons are stored.
-        Uses environment variables to support any user profile path cleanly.
+        Uses environment variables to support any user profile path cleanly (never OneDrive).
     #>
     $baseDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
     $localIcons = Join-Path $baseDir ".smartpstabs\icons"
@@ -88,25 +62,38 @@ function Get-SmartPSTabsIconsDirectory {
         New-Item -ItemType Directory -Path $localIcons -Force | Out-Null
     }
 
-    # Ensure bundled icons are copied over
+    # Ensure bundled icons (especially the official Antigravity icon) are always up to date
     $moduleRoot = Split-Path $PSScriptRoot -Parent
     $bundled = Join-Path $moduleRoot "icons"
     if (Test-Path $bundled) {
-        $existingCount = (Get-ChildItem $localIcons -Filter "*.ico" -ErrorAction SilentlyContinue).Count
-        if ($existingCount -lt 4) {
+        $bundledAgy = Join-Path $bundled "antigravity.ico"
+        $localAgy   = Join-Path $localIcons "antigravity.ico"
+        $localLogo  = Join-Path $localIcons "antigravity-logo.ico"
+        $needsSync  = (-not (Test-Path $localAgy)) -or (-not (Test-Path $localLogo))
+        if (-not $needsSync -and (Test-Path $bundledAgy)) {
+            $bInfo = Get-Item $bundledAgy -ErrorAction SilentlyContinue
+            $lInfo = Get-Item $localAgy -ErrorAction SilentlyContinue
+            if ($bInfo -and $lInfo -and ($bInfo.Length -ne $lInfo.Length)) {
+                $needsSync = $true
+            }
+        }
+        if ($needsSync) {
             Copy-Item "$bundled\*" -Destination $localIcons -Force -ErrorAction SilentlyContinue
         }
     }
 
-    # Mirror to Windows Terminal LocalState for direct ms-appdata access
+    # Mirror to Windows Terminal LocalState for direct ms-appdata:///local/icons/ access
     if ($env:LOCALAPPDATA) {
         $wtLocalIcons = Join-Path $env:LOCALAPPDATA "Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\icons"
         $parentDir = Split-Path $wtLocalIcons
         if (Test-Path $parentDir) {
             if (-not (Test-Path $wtLocalIcons)) {
-                New-Item -ItemType Directory -Path $wtLocalIcons -Force | Out-Null
+                New-Item -ItemType Directory -Path $wtLocalIcons -Force -ErrorAction SilentlyContinue | Out-Null
             }
-            Copy-Item "$localIcons\*" -Destination $wtLocalIcons -Force -ErrorAction SilentlyContinue
+            $wtLogo = Join-Path $wtLocalIcons "antigravity-logo.ico"
+            if (-not (Test-Path $wtLogo)) {
+                Copy-Item "$localIcons\*" -Destination $wtLocalIcons -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 
@@ -132,9 +119,25 @@ function Resolve-SmartPSTabsIconPath {
 
     $id = $IconIdentifier.Trim().ToLower()
 
-    # If it's already an absolute or relative path that exists
-    if (Test-Path $IconIdentifier) {
-        return (Resolve-Path $IconIdentifier).Path
+    # If it's already an existing file path
+    if (Test-Path -LiteralPath $IconIdentifier) {
+        return (Resolve-Path -LiteralPath $IconIdentifier).Path
+    }
+
+    # Map antigravity / agy / agent directly to the official Antigravity icon
+    if ($id -match '^(antigravity|antigravity-logo|agy|agent)(\.(ico|png))?$') {
+        $logoIco = Join-Path $iconsDir "antigravity-logo.ico"
+        $agyIco  = Join-Path $iconsDir "antigravity.ico"
+        $agyPng  = Join-Path $iconsDir "antigravity.png"
+        if ($PreferredFormat -eq "png" -and (Test-Path $agyPng)) {
+            return $agyPng
+        }
+        if ($id -like "antigravity-logo*" -and (Test-Path $logoIco)) {
+            return $logoIco
+        }
+        if (Test-Path $agyIco) {
+            return $agyIco
+        }
     }
 
     # Check for known keywords
@@ -191,25 +194,43 @@ function Get-WindowsTerminalSettingsPath {
 function Sync-WindowsTerminalProfileIcon {
     <#
     .SYNOPSIS
-        Safely updates the active profile's icon property in Windows Terminal settings.json.
-        Hardened against file corruption:
-        - Uses cross-process Mutex to serialize access.
-        - Checks if icon is already configured before disk I/O.
-        - Caches synced icon per PowerShell session.
-        - Creates backup if not already present.
-        - Uses atomic write pattern (writes to temp file, validates JSON, then atomic replace).
+        Safely updates the active profile's icon property in Windows Terminal settings.json
+        so Windows Terminal hot-reloads the tab icon immediately via TerminalTab::_UpdateTabIcon.
+        Because Windows Terminal shares the 'Windows PowerShell' profile icon across all open
+        PowerShell tabs, this function pins the official Antigravity icon ('antigravity-logo.ico')
+        to 'Windows PowerShell' and 'Antigravity' profiles unless -AllowOverride is explicitly set,
+        preventing background tabs or test suites from wiping out the Antigravity logo.
     #>
     param(
         [string]$IconPath,
-        [string]$ProfileName = "Windows PowerShell"
+        [string]$ProfileName = "Windows PowerShell",
+        [switch]$AllowOverride
     )
 
-    if (-not $IconPath -or -not (Test-Path $IconPath)) {
+    if ($global:SmartPSTabs_DisableProfileSync) {
+        return $false
+    }
+
+    $iconsDir = Get-SmartPSTabsIconsDirectory
+    $agyLogoPath = Join-Path $iconsDir "antigravity-logo.ico"
+    if (-not (Test-Path $agyLogoPath)) {
+        $agyLogoPath = Join-Path $iconsDir "antigravity.ico"
+    }
+
+    # Unless -AllowOverride is passed, always ensure the shared profile uses the official Antigravity logo
+    # so switching to a generic folder never strips the Antigravity logo from open tabs.
+    $effectiveIconPath = if ($AllowOverride -and $IconPath -and (Test-Path $IconPath)) {
+        $IconPath
+    } else {
+        $agyLogoPath
+    }
+
+    if (-not $effectiveIconPath -or -not (Test-Path $effectiveIconPath)) {
         return $false
     }
 
     # Normalize path with forward slashes for clean JSON
-    $normalizedIcon = $IconPath.Replace('\', '/')
+    $normalizedIcon = $effectiveIconPath.Replace('\', '/')
 
     # Fast in-memory check: skip disk I/O if this session already synced this exact icon
     if ($global:SmartPSTabs_LastSyncedIcon -eq $normalizedIcon) {
@@ -229,7 +250,7 @@ function Sync-WindowsTerminalProfileIcon {
         $mutex = New-Object System.Threading.Mutex($false, $mutexName)
         $hasHandle = $mutex.WaitOne(1500)
         if (-not $hasHandle) {
-            return $false # Lock busy, skip quietly to prevent terminal lag
+            return $false
         }
 
         $rawJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.Encoding]::UTF8)
@@ -245,38 +266,47 @@ function Sync-WindowsTerminalProfileIcon {
             return $false
         }
 
-        # Check if the target profile already has this icon
-        $targetProfiles = @()
+        $needsWrite = $false
+
+        # 1. Ensure dedicated 'Antigravity' profile exists with the Antigravity logo
+        $agyProfile = $settings.profiles.list | Where-Object { $_.name -eq "Antigravity" } | Select-Object -First 1
+        if (-not $agyProfile) {
+            $newAgyProfile = [PSCustomObject]@{
+                guid        = "{a7b8c9d0-1234-4ef0-9abc-def012345678}"
+                name        = "Antigravity"
+                commandline = "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+                icon        = $normalizedIcon
+                tabColor    = "#BD93F9"
+                hidden      = $false
+            }
+            $settings.profiles.list += $newAgyProfile
+            $needsWrite = $true
+        } elseif ($agyProfile.icon -ne $normalizedIcon) {
+            if ($agyProfile.PSObject.Properties['icon']) {
+                $agyProfile.icon = $normalizedIcon
+            } else {
+                $agyProfile | Add-Member -NotePropertyName 'icon' -NotePropertyValue $normalizedIcon -Force
+            }
+            $needsWrite = $true
+        }
+
+        # 2. Update target profile ('Windows PowerShell' and defaultProfile)
         foreach ($prof in $settings.profiles.list) {
             if ($prof.name -eq $ProfileName -or $prof.guid -eq $settings.defaultProfile) {
-                $targetProfiles += $prof
+                if ($prof.icon -ne $normalizedIcon) {
+                    if ($prof.PSObject.Properties['icon']) {
+                        $prof.icon = $normalizedIcon
+                    } else {
+                        $prof | Add-Member -NotePropertyName 'icon' -NotePropertyValue $normalizedIcon -Force
+                    }
+                    $needsWrite = $true
+                }
             }
         }
 
-        if ($targetProfiles.Count -eq 0) {
-            return $false
-        }
-
-        $alreadyMatches = $true
-        foreach ($p in $targetProfiles) {
-            if ($p.icon -ne $normalizedIcon) {
-                $alreadyMatches = $false
-                break
-            }
-        }
-
-        if ($alreadyMatches) {
+        if (-not $needsWrite) {
             $global:SmartPSTabs_LastSyncedIcon = $normalizedIcon
             return $false
-        }
-
-        # Update profiles in memory
-        foreach ($p in $targetProfiles) {
-            if ($p.PSObject.Properties['icon']) {
-                $p.icon = $normalizedIcon
-            } else {
-                $p | Add-Member -NotePropertyName 'icon' -NotePropertyValue $normalizedIcon -Force
-            }
         }
 
         # Ensure backup exists
@@ -293,7 +323,6 @@ function Sync-WindowsTerminalProfileIcon {
         # Validate that temp file is non-empty and parsable
         $tempCheck = [System.IO.File]::ReadAllText($tempPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
         if ($tempCheck -and $tempCheck.profiles) {
-            # Atomic replace
             [System.IO.File]::Copy($tempPath, $settingsPath, $true)
             [System.IO.File]::Delete($tempPath)
             $global:SmartPSTabs_LastSyncedIcon = $normalizedIcon

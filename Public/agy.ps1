@@ -21,15 +21,17 @@ function agy {
     $folder = Split-Path $loc -Leaf
     if (-not $folder) { $folder = $loc }
 
-    $robotGlyph = [char]::ConvertFromUtf32(0x1F916) # 🤖 Robot
-    $agyTitle = "$robotGlyph AGY: $folder"
+    $agyTitle = "AGY: $folder"
     $agyColor = "#BD93F9" # Cosmic Violet
+    $agyIcon  = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity"
 
     $global:SmartPSTabs_CurrentTitle = $agyTitle
     $global:SmartPSTabs_CurrentColor = $agyColor
+    $global:SmartPSTabs_CurrentIcon  = $agyIcon
 
     try {
-        Apply-TerminalTabUI -Title $agyTitle -Color $agyColor -CwdPath $loc -ClearRing
+        Apply-TerminalTabUI -Title $agyTitle -Color $agyColor -CwdPath $loc -IconPath $agyIcon -ClearRing
+        $null = Sync-WindowsTerminalProfileIcon -IconPath $agyIcon
     } catch { }
 
     # Resolve actual agy.exe binary path

@@ -35,10 +35,17 @@ $script:st  = "$([char]27)\"
 Describe "SmartPSTabs Test Suite" {
 
     BeforeAll {
+        $global:SmartPSTabs_DisableProfileSync = $true
         Import-Module $manifestPath -Force -ErrorAction Stop
         Get-ChildItem (Join-Path $moduleRoot "Private\*.ps1") | ForEach-Object { . $_.FullName }
         Initialize-SmartPSTabsSessionState
         Initialize-SmartPSTabsEncoding
+    }
+
+    AfterAll {
+        $global:SmartPSTabs_DisableProfileSync = $false
+        $agyIcon = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity-logo"
+        $null = Sync-WindowsTerminalProfileIcon -IconPath $agyIcon
     }
 
     # =========================================================================
@@ -443,27 +450,33 @@ Describe "SmartPSTabs Test Suite" {
     }
 
     # =========================================================================
-    # Context 8: Native agy Wrapper & Semantic Taxonomy
+    # Context 8: Native agy Wrapper, Real Antigravity Icon & Non-UTF Title Enforcement
     # =========================================================================
-    Context "Native agy Wrapper & Semantic Taxonomy" {
+    Context "Native agy Wrapper, Real Antigravity Icon & Non-UTF Title Enforcement" {
         It "Exports the native 'agy' wrapper function" {
             $agyCmd = Get-Command agy -CommandType Function -ErrorAction SilentlyContinue
             $agyCmd | Should Not BeNullOrEmpty
         }
 
-        It "Format-SmartPSTabsTitleWithGlyph maps agent/antigravity to robot glyph" {
-            $title = Format-SmartPSTabsTitleWithGlyph -Title "SmartTabs" -IconIdentifier "antigravity"
-            $title | Should Match "^[\uD800-\uDBFF][\uDC00-\uDFFF] SmartTabs"
+        It "Format-SmartPSTabsTitleWithGlyph strips UTF-8 emojis and enforces clean non-UTF titles" {
+            $title = Format-SmartPSTabsTitleWithGlyph -Title "$($script:rocketEmoji) AGY: SmartTabs $($script:synthEmoji)" -IconIdentifier "antigravity"
+            $title.Contains($script:rocketEmoji) | Should Be $false
+            $title.Contains($script:synthEmoji) | Should Be $false
+            $title | Should Be "AGY: SmartTabs"
         }
 
-        It "Format-SmartPSTabsTitleWithGlyph maps git to branch/herb glyph" {
-            $title = Format-SmartPSTabsTitleWithGlyph -Title "Repo (main)" -IconIdentifier "git"
-            $title | Should Match "Repo \(main\)"
+        It "Resolves antigravity icon to the genuine multi-resolution Antigravity .ico asset" {
+            $agyIco = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity"
+            (Test-Path -LiteralPath $agyIco) | Should Be $true
+            $fileInfo = Get-Item -LiteralPath $agyIco
+            $fileInfo.Length | Should BeGreaterThan 10000
         }
 
-        It "Format-SmartPSTabsTitleWithGlyph maps audio/synth to headphone glyph" {
-            $title = Format-SmartPSTabsTitleWithGlyph -Title "DSP: Filter" -IconIdentifier "code"
-            $title | Should Match "DSP: Filter"
+        It "Resolves antigravity-logo icon to the cache-busted multi-resolution Antigravity .ico asset" {
+            $logoIco = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity-logo"
+            (Test-Path -LiteralPath $logoIco) | Should Be $true
+            $fileInfo = Get-Item -LiteralPath $logoIco
+            $fileInfo.Length | Should BeGreaterThan 10000
         }
 
         It "8-color semantic palette covers all domain activities" {
