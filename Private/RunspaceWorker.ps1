@@ -35,7 +35,7 @@ function Apply-SmartPSTabsInstantStyling {
 
     $title = "DEV: $cleanFolder"
     $color = "#61AFEF"
-    $icon = "antigravity"
+    $icon = "terminal"
 
     $cmdLine = [System.Environment]::CommandLine
     $isAgent = ($cmdLine -match '\b(agy|antigravity)\b') -or ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
