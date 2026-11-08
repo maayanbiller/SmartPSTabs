@@ -31,7 +31,6 @@ function agy {
 
     try {
         Apply-TerminalTabUI -Title $agyTitle -Color $agyColor -CwdPath $loc -IconPath $agyIcon -ClearRing
-        $null = Sync-WindowsTerminalProfileIcon -IconPath $agyIcon
     } catch { }
 
     # Resolve actual agy.exe binary path

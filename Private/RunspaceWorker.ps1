@@ -80,11 +80,6 @@ function Apply-SmartPSTabsInstantStyling {
     $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
 
     Apply-TerminalTabUI -Title $title -Color $color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
-
-    $config = Get-SmartPSTabsConfigInternal
-    if ($config.SyncTerminalSettings) {
-        $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
-    }
 }
 
 function Start-SmartPSTabsBackgroundUpdate {
@@ -245,11 +240,6 @@ function Update-SmartPSTabsUIFromBackground {
                 # Apply Windows Terminal ANSI Escape Sequences (OSC 0/2, OSC 9;9, OSC 4 slot 264)
                 # Guarantees progress ring is cleared (OSC 9;4;0;0)
                 Apply-TerminalTabUI -Title $finalTitle -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
-
-                $config = Get-SmartPSTabsConfigInternal
-                if ($config.SyncTerminalSettings) {
-                    $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
-                }
 
                 # Record last successful state
                 $global:SmartPSTabs_LastResult = @{

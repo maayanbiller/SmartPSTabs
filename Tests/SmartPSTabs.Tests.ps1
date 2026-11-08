@@ -495,4 +495,53 @@ Describe "SmartPSTabs Test Suite" {
             }
         }
     }
+
+    # =========================================================================
+    # Context 9: Profile Isolation & Antigravity Profile Verification
+    # =========================================================================
+    Context "Profile Isolation & Antigravity Profile Verification" {
+        It "Windows Terminal settings.json registers the dedicated 'Antigravity' profile" {
+            $settingsPath = Get-WindowsTerminalSettingsPath
+            (Test-Path $settingsPath) | Should Be $true
+            $rawJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.Encoding]::UTF8)
+            $cleanJson = $rawJson -replace '(?m)^\s*//.*$', ''
+            $settings = $cleanJson | ConvertFrom-Json
+            $agyProf = $settings.profiles.list | Where-Object { $_.name -eq "Antigravity" }
+            $agyProf | Should Not BeNullOrEmpty
+            $agyProf.tabColor | Should Be "#BD93F9"
+            (Test-Path -LiteralPath $agyProf.icon) | Should Be $true
+        }
+
+        It "Windows PowerShell profile does NOT have a custom icon override stomping sibling tabs" {
+            $settingsPath = Get-WindowsTerminalSettingsPath
+            $rawJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.Encoding]::UTF8)
+            $cleanJson = $rawJson -replace '(?m)^\s*//.*$', ''
+            $settings = $cleanJson | ConvertFrom-Json
+            $psProf = $settings.profiles.list | Where-Object { $_.name -eq "Windows PowerShell" }
+            $psProf | Should Not BeNullOrEmpty
+            if ($psProf.PSObject.Properties['icon']) {
+                $psProf.icon | Should Not Match 'smart-tab-icon\.dll|git\.ico'
+            }
+        }
+
+        It "restore_windows.ps1 launches agy tabs with -p Antigravity and powershell tabs with -p Windows PowerShell" {
+            $restoreScript = "C:\Users\maaya\.gemini\antigravity-cli\saved_sessions\restore_windows.ps1"
+            (Test-Path $restoreScript) | Should Be $true
+            $content = Get-Content $restoreScript -Raw
+            $content | Should Match 'if \(\$tab\.type -eq "agy"\) \{\s*\$wtArgs \+= "Antigravity"'
+            $content | Should Match '\$wtArgs \+= "Windows PowerShell"'
+        }
+
+        It "Sync-WindowsTerminalProfileIcon preserves profile isolation without modifying Windows PowerShell" {
+            $null = Sync-WindowsTerminalProfileIcon
+            $settingsPath = Get-WindowsTerminalSettingsPath
+            $rawJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.Encoding]::UTF8)
+            $cleanJson = $rawJson -replace '(?m)^\s*//.*$', ''
+            $settings = $cleanJson | ConvertFrom-Json
+            $psProf = $settings.profiles.list | Where-Object { $_.name -eq "Windows PowerShell" }
+            if ($psProf.PSObject.Properties['icon']) {
+                $psProf.icon | Should Not Match 'smart-tab-icon\.dll|git\.ico'
+            }
+        }
+    }
 }

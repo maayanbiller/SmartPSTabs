@@ -55,10 +55,6 @@ function Invoke-SmartPSTabsUpdate {
 
             Apply-TerminalTabUI -Title $finalTitle -Color $data.Color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
 
-            if ($config.SyncTerminalSettings) {
-                $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
-            }
-
             $global:SmartPSTabs_LastResult = @{
                 Timestamp  = [DateTime]::UtcNow
                 TabName    = $data.TabName

@@ -60,11 +60,6 @@ function Set-WindowsTerminalTab {
 
     Apply-TerminalTabUI -Title $Title -Color $Color -CwdPath $CwdPath -IconPath $resolvedIcon -ClearRing
 
-    $config = Get-SmartPSTabsConfigInternal
-    if ($config.SyncTerminalSettings -and $resolvedIcon) {
-        $null = Sync-WindowsTerminalProfileIcon -IconPath $resolvedIcon
-    }
-
     if (-not $Quiet) {
         Write-Host "[SmartPSTabs] Applied tab styling: Title='$Title', Color='$Color', Icon='$resolvedIcon'" -ForegroundColor Green
     }
