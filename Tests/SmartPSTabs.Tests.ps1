@@ -543,5 +543,14 @@ Describe "SmartPSTabs Test Suite" {
                 $psProf.icon | Should Not Match 'smart-tab-icon\.dll|git\.ico'
             }
         }
+
+        It "agy wrapper supports transparent auto-promotion and -Here switch" {
+            $agyFunc = Get-Command agy -ErrorAction SilentlyContinue
+            $agyFunc | Should Not BeNullOrEmpty
+            $content = (Get-Command agy).Definition
+            $content | Should Match 'Antigravity'
+            $content | Should Match '-Here'
+            $content | Should Match 'SMARTPSTABS_IS_AGY_TAB'
+        }
     }
 }
