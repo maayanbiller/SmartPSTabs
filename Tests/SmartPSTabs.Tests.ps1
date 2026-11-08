@@ -544,13 +544,13 @@ Describe "SmartPSTabs Test Suite" {
             }
         }
 
-        It "agy wrapper supports transparent auto-promotion and -Here switch" {
+        It "agy wrapper executes in-place without spawning new tabs and styles with Cosmic Violet" {
             $agyFunc = Get-Command agy -ErrorAction SilentlyContinue
             $agyFunc | Should Not BeNullOrEmpty
             $content = (Get-Command agy).Definition
-            $content | Should Match 'Antigravity'
-            $content | Should Match '-Here'
-            $content | Should Match 'SMARTPSTABS_IS_AGY_TAB'
+            $content | Should Match '#BD93F9'
+            $content | Should Match 'AGY:'
+            $content | Should Not Match 'new-tab'
         }
     }
 }
