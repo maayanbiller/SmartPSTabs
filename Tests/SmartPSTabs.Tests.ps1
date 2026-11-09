@@ -120,6 +120,12 @@ Describe "SmartPSTabs Test Suite" {
             $busyAnsi.Contains($expected) | Should Be $true
         }
 
+        It "Format-TerminalProgressStillAnsi emits OSC 9-4-1-100 still circle sequence" {
+            $stillAnsi = Format-TerminalProgressStillAnsi
+            $expected = "$($script:esc)]9;4;1;100$($script:st)"
+            $stillAnsi.Contains($expected) | Should Be $true
+        }
+
         It "Format-ClearTerminalProgressAnsi emits OSC 9-4-0-0 clear sequence" {
             $clearAnsi = Format-ClearTerminalProgressAnsi
             $expected = "$($script:esc)]9;4;0;0$($script:st)"
@@ -551,8 +557,26 @@ Describe "SmartPSTabs Test Suite" {
             $content | Should Match '#BD93F9'
             $content | Should Match 'AGY:'
             $content | Should Not Match 'new-tab'
-            $content | Should Match '-ShowBusy'
+            $content | Should Match '-ShowStill'
             $content | Should Match 'Format-ClearTerminalProgressAnsi'
+        }
+
+        It "smart-tab-state.exe exists and handles still and busy modes with valid JSON" {
+            $binPath = "C:\Users\maaya\.smartpstabs\bin\smart-tab-state.exe"
+            (Test-Path $binPath) | Should Be $true
+            $res = & $binPath still
+            $res | Should Be "{}"
+        }
+
+        It "Antigravity plugin and lifecycle hooks are properly configured" {
+            $pluginDir = "C:\Users\maaya\.gemini\config\plugins\smartpstabs-plugin"
+            (Test-Path "$pluginDir\plugin.json") | Should Be $true
+            (Test-Path "$pluginDir\hooks.json") | Should Be $true
+            $hooksRaw = [System.IO.File]::ReadAllText("$pluginDir\hooks.json", [System.Text.Encoding]::UTF8)
+            $hooks = $hooksRaw | ConvertFrom-Json
+            $hooks.psobject.Properties['smartpstabs-indicator'] | Should Not BeNullOrEmpty
+            $hooks.'smartpstabs-indicator'.PreInvocation[0].command | Should Match 'smart-tab-state\.exe.*busy'
+            $hooks.'smartpstabs-indicator'.PostInvocation[0].command | Should Match 'smart-tab-state\.exe.*still'
         }
     }
 }

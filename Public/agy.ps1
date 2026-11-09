@@ -33,7 +33,7 @@ function agy {
     $global:SmartPSTabs_CurrentIcon  = $agyIcon
 
     try {
-        Apply-TerminalTabUI -Title $agyTitle -Color $agyColor -CwdPath $loc -IconPath $agyIcon -ShowBusy
+        Apply-TerminalTabUI -Title $agyTitle -Color $agyColor -CwdPath $loc -IconPath $agyIcon -ShowStill
     } catch { }
 
     # Resolve actual agy.exe binary path

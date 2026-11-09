@@ -167,6 +167,15 @@ function Format-TerminalProgressBusyAnsi {
     return (Format-TerminalProgressAnsi -State 3 -Progress 0)
 }
 
+function Format-TerminalProgressStillAnsi {
+    <#
+    .SYNOPSIS
+        Displays the static, closed still circle (determinate 100%) on the tab.
+        Hides the PowerShell icon and renders a sleek, non-spinning still circle.
+    #>
+    return (Format-TerminalProgressAnsi -State 1 -Progress 100)
+}
+
 function Format-ClearTerminalProgressAnsi {
     <#
     .SYNOPSIS
@@ -250,7 +259,8 @@ function Apply-TerminalTabUI {
         [string]$IconPath,
         [switch]$ClearRing,
         [switch]$ClearColor,
-        [switch]$ShowBusy
+        [switch]$ShowBusy,
+        [switch]$ShowStill
     )
 
     if (Get-Command Initialize-SmartPSTabsEncoding -ErrorAction SilentlyContinue) {
@@ -286,6 +296,8 @@ function Apply-TerminalTabUI {
     # 4. Manage Progress States (OSC 9;4)
     if ($ShowBusy) {
         $combinedAnsi += (Format-TerminalProgressBusyAnsi)
+    } elseif ($ShowStill) {
+        $combinedAnsi += (Format-TerminalProgressStillAnsi)
     } else {
         # Guaranteed cleanup: always emit Clear progress ring (OSC 9;4;0;0)
         # to ensure external tools or interrupted jobs never leave an orphaned spinning circle

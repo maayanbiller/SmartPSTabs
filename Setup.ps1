@@ -234,6 +234,60 @@ if (Test-Path $wtPackagePath) {
 }
 
 # -------------------------------------------------------------
+# STEP 5B: Antigravity Dynamic Terminal Indicator Hooks
+# -------------------------------------------------------------
+Write-Header "Step 5B: Deploying Antigravity Dynamic Indicator Hooks"
+
+try {
+    $localBin = Join-Path $env:USERPROFILE ".smartpstabs\bin"
+    if (-not (Test-Path $localBin)) { New-Item -ItemType Directory -Path $localBin -Force | Out-Null }
+    $binSrc = Join-Path $moduleSource "bin\smart-tab-state.exe"
+    if (Test-Path $binSrc) {
+        Copy-Item -Path $binSrc -Destination "$localBin\smart-tab-state.exe" -Force
+        Write-Step "OK" "Deployed smart-tab-state.exe to $localBin"
+    }
+
+    $geminiConfig = Join-Path $env:USERPROFILE ".gemini\config"
+    $pluginDir = Join-Path $geminiConfig "plugins\smartpstabs-plugin"
+    if (-not (Test-Path $pluginDir)) { New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null }
+
+    $pluginJson = @{
+        name        = "smartpstabs-plugin"
+        displayName = "SmartPSTabs Dynamic Indicators"
+        version     = "1.0.0"
+        description = "Dynamic tab indicator states for Windows Terminal (spinning circle while working, still circle at rest)"
+    } | ConvertTo-Json -Depth 5
+    [System.IO.File]::WriteAllText((Join-Path $pluginDir "plugin.json"), $pluginJson, [System.Text.Encoding]::UTF8)
+
+    $escapedExe = "$localBin\smart-tab-state.exe" -replace '\\', '\\'
+    $hooksJson = @{
+        "smartpstabs-indicator" = @{
+            SessionStart   = @(@{ type = "command"; command = "`"$escapedExe`" still" })
+            PreInvocation  = @(@{ type = "command"; command = "`"$escapedExe`" busy" })
+            PostInvocation = @(@{ type = "command"; command = "`"$escapedExe`" still" })
+            Stop           = @(@{ type = "command"; command = "`"$escapedExe`" still" })
+        }
+    } | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText((Join-Path $pluginDir "hooks.json"), $hooksJson, [System.Text.Encoding]::UTF8)
+    Write-Step "OK" "Configured lifecycle hooks in $pluginDir\hooks.json"
+
+    # Ensure plugin is enabled in config.json
+    $cfgFile = Join-Path $geminiConfig "config.json"
+    if (Test-Path $cfgFile) {
+        $cfg = Get-Content -LiteralPath $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $cfg.plugins) { $cfg | Add-Member -MemberType NoteProperty -Name "plugins" -Value (New-Object PSObject) }
+        if (-not $cfg.plugins.psobject.Properties['smartpstabs-plugin']) {
+            $cfg.plugins | Add-Member -MemberType NoteProperty -Name "smartpstabs-plugin" -Value ([PSCustomObject]@{ enabled = $true })
+            $updatedCfg = $cfg | ConvertTo-Json -Depth 10
+            [System.IO.File]::WriteAllText($cfgFile, $updatedCfg, [System.Text.Encoding]::UTF8)
+            Write-Step "OK" "Enabled smartpstabs-plugin in $cfgFile"
+        }
+    }
+} catch {
+    Write-Step "WARN" "Could not complete Antigravity hooks deployment: $($_.Exception.Message)"
+}
+
+# -------------------------------------------------------------
 # STEP 6: Run Automated Tests & Live Verification
 # -------------------------------------------------------------
 if (-not $SkipTests) {
