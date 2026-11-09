@@ -239,6 +239,10 @@ if (Test-Path $wtPackagePath) {
 Write-Header "Step 5B: Deploying Antigravity Dynamic Indicator Hooks"
 
 try {
+    # Stop any background watchdog instances before copying binaries
+    Get-Process smart-tab-state -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 100
+
     $localBin = Join-Path $env:USERPROFILE ".smartpstabs\bin"
     if (-not (Test-Path $localBin)) { New-Item -ItemType Directory -Path $localBin -Force | Out-Null }
     $binSrc = Join-Path $moduleSource "bin\smart-tab-state.exe"

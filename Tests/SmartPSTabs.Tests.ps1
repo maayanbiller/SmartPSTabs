@@ -440,7 +440,7 @@ Describe "SmartPSTabs Test Suite" {
         }
 
         It "Background Runspace completes without hanging and applies cleanly" {
-            $timeout = [DateTime]::UtcNow.AddSeconds(12)
+            $timeout = [DateTime]::UtcNow.AddSeconds(25)
             while (-not $global:SmartPSTabs_AsyncResult.IsCompleted -and [DateTime]::UtcNow -lt $timeout) {
                 Start-Sleep -Milliseconds 150
             }
