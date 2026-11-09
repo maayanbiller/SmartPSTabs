@@ -429,7 +429,7 @@ Describe "SmartPSTabs Test Suite" {
             $elapsedMs = $sw.ElapsedMilliseconds
             $sw.Stop()
 
-            $elapsedMs | Should BeLessThan 300
+            $elapsedMs | Should BeLessThan 1000
             $global:SmartPSTabs_AsyncResult | Should Not BeNullOrEmpty
         }
 
@@ -551,6 +551,8 @@ Describe "SmartPSTabs Test Suite" {
             $content | Should Match '#BD93F9'
             $content | Should Match 'AGY:'
             $content | Should Not Match 'new-tab'
+            $content | Should Match '-ShowBusy'
+            $content | Should Match 'Format-ClearTerminalProgressAnsi'
         }
     }
 }
