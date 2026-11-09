@@ -10,8 +10,8 @@
     3. Output Hygiene: Zero stdout noise or pipeline pollution during module import and prompt execution.
     4. Tab Title Durability: Custom tab titles pinned by Set-WindowsTerminalTab are preserved across
        prompt renderings and not overwritten by auto-triggers or conhost resets.
-    5. Offline and Local Heuristics: Accurate local tab classification for Git, Antigravity/AGY, Audio/DSP,
-       Python, Node, and generic shells without network dependencies.
+    5. Offline and Local Heuristics: Accurate local tab classification for Git, Antigravity/AGY,
+       Python, Node, Sandbox, and generic shells without network dependencies.
     6. Performance and Rate Limiting: Sub-100ms asynchronous runspace spawning and cooldown safety.
 #>
 
@@ -360,12 +360,12 @@ Describe "SmartPSTabs Test Suite" {
             $res.IconPath | Should Be "antigravity"
         }
 
-        It "Classifies Audio DSP or Synth project with cyan neon color and code icon" {
-            $res = & $script:worker "Fallback" "" "" "C:\Projects\DSP_Filter" "DSP_Filter" "" "" "cmake --build ." $script:iconsDir
+        It "Classifies Sandbox or temporary workspace with ghost slate color and terminal icon" {
+            $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "Get-ChildItem" $script:iconsDir
             $res.Success | Should Be $true
-            $res.TabName | Should Match "DSP:.*DSP_Filter"
-            $res.Color | Should Be "#00E5FF"
-            $res.IconPath | Should Be "code"
+            $res.TabName | Should Match "BOX:.*Sandbox"
+            $res.Color | Should Be "#64748B"
+            $res.IconPath | Should Be "terminal"
         }
 
         It "Classifies Python workspace with solar yellow color and python icon" {
@@ -385,10 +385,10 @@ Describe "SmartPSTabs Test Suite" {
         }
 
         It "Classifies generic shell session with azure sky color and terminal icon" {
-            $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "Get-ChildItem" $script:iconsDir
+            $res = & $script:worker "Fallback" "" "" "C:\Projects\GeneralApp" "GeneralApp" "" "" "Get-ChildItem" $script:iconsDir
             $res.Success | Should Be $true
-            $res.TabName | Should Match "(BOX|DEV|Terminal):.*Sandbox"
-            $res.Color | Should Match "^#(61AFEF|64748B)$"
+            $res.TabName | Should Match "DEV:.*GeneralApp"
+            $res.Color | Should Be "#61AFEF"
             $res.IconPath | Should Be "terminal"
         }
 
@@ -485,11 +485,10 @@ Describe "SmartPSTabs Test Suite" {
             $fileInfo.Length | Should BeGreaterThan 10000
         }
 
-        It "8-color semantic palette covers all domain activities" {
+        It "7-color semantic palette covers all domain activities" {
             $palette = @{
                 "AI Agent / agy"       = "#BD93F9" # Cosmic Violet
                 "Git / Repo"            = "#F05032" # Git Ember
-                "Audio / DSP / Synth"   = "#00E5FF" # DSP Cyan
                 "Python / Data"         = "#F1FA8C" # Solar Gold
                 "Node / Web / Server"   = "#50FA7B" # Mint Runtime
                 "Dev / Build"           = "#61AFEF" # Azure Sky

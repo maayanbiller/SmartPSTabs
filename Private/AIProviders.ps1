@@ -73,11 +73,10 @@ Bilingual & International Context Guidelines:
 Output Requirements:
 You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
 {
-  "tab_name": "A short, crisp title (max 20 chars) formatted strictly as '[DOMAIN_TAG]: [Context]' (e.g. 'AGY: SmartTabs', 'GIT: Main', 'DSP: Filter', 'PY: Torch', 'NODE: Server', 'DEV: App', 'BOX: Scratch'). CRITICAL: Do NOT use any UTF-8 emojis or unicode icons in tab_name.",
-  "color": "A hex color code strictly from this 8-color semantic palette:
+  "tab_name": "A short, crisp title (max 20 chars) formatted strictly as '[DOMAIN_TAG]: [Context]' (e.g. 'AGY: SmartTabs', 'GIT: Main', 'PY: Torch', 'NODE: Server', 'DEV: App', 'BOX: Scratch'). CRITICAL: Do NOT use any UTF-8 emojis or unicode icons in tab_name.",
+  "color": "A hex color code strictly from this 7-color semantic palette:
     - AI Agent / agy: '#BD93F9' (Cosmic Violet)
     - Git / repo: '#F05032' (Git Ember)
-    - Audio / DSP / synth: '#00E5FF' (DSP Cyan)
     - Python / data: '#F1FA8C' (Solar Gold)
     - Node / web / dev server: '#50FA7B' (Mint Runtime)
     - Dev / build / powershell: '#61AFEF' (Azure Sky)
@@ -229,20 +228,7 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
             $isAgent = ($allContext -match '\b(agy|antigravity|gemini|claude|copilot|cursor|chatgpt)\b') -or
                        ($Path -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
-            # 3. Audio / DSP / Synth / VST project detection
-            $isAudioSynth = ($allContext -match '(?i)\b(synth|dsp|vst|vst3|clap|juce|audio|faust|csound|supercollider|maxmsp|pedal|oscillator|filter|midi|wav)\b') -or
-                            ($FolderName -match '(?i)(synth|dsp|vst|juce|audio|sound|plugin|pedal|oscillator|filter)')
-
-            if (-not $isAudioSynth -and (Test-Path -LiteralPath $Path)) {
-                try {
-                    $hasAudio = [bool](Get-ChildItem -LiteralPath $Path -Filter "*.*" -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Extension -match '(?i)^\.(vst3|clap|juce|csd|pd|dsp|wav)$' } |
-                        Select-Object -First 1)
-                    if ($hasAudio) { $isAudioSynth = $true }
-                } catch { }
-            }
-
-            # 4. Git repository & branch detection
+            # 3. Git repository & branch detection
             $branchName = ""
             if ($GitInfo -match 'branch:\s*([^\r\n]+)') {
                 $branchName = $matches[1].Trim()
@@ -286,10 +272,6 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                 $result.TabName = "AGY: $cleanFolder"
                 $result.Color = "#BD93F9" # Cosmic Violet
                 $result.IconPath = "antigravity"
-            } elseif ($isAudioSynth) {
-                $result.TabName = "DSP: $cleanFolder"
-                $result.Color = "#00E5FF" # Cyan Neon
-                $result.IconPath = "code"
             } elseif ($branchName) {
                 $result.TabName = "GIT: $cleanFolder ($branchName)"
                 $result.Color = "#F05032" # Flame Orange

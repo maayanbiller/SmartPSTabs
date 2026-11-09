@@ -16,7 +16,6 @@ Every tab color has a deliberate cognitive purpose, allowing you to instantly id
 | :---: | :---: | :--- | :--- |
 | 🟣 | `#BD93F9` | **Cosmic Violet** | **AI Agent / Antigravity (`agy`)** — Signifies autonomous agent tasks, deep LLM reasoning, and interactive prompt sessions. |
 | 🟠 | `#F05032` | **Git Ember** | **Git / Version Control** — Indicates repository operations, active branches, commits, rebases, and PR reviews. |
-| 🔵 | `#00E5FF` | **DSP Cyan** | **Audio / DSP / Synthesizers** — High-frequency cyan reserved for audio engineering, JUCE, VST/CLAP plugins, and Faust DSP. |
 | 🟡 | `#F1FA8C` | **Solar Gold** | **Python / Data Science** — High-contrast warmth for PyTorch, NumPy, Jupyter, and Python environments. |
 | 🟢 | `#50FA7B` | **Mint Runtime** | **Dev Servers / Live Watchers** — Represents active runtimes, Vite, Next.js, Node.js, and background servers. |
 | 🔷 | `#61AFEF` | **Azure Sky** | **Dev / Build / PowerShell** — Clean, focused default workspace for compiling, testing, and general shell work. |
@@ -36,8 +35,7 @@ Tab titles adhere to a compact 3-token taxonomy (maximum 18–20 characters) ren
 ### Examples:
 - 🤖 `AGY: SmartTabs` (Cosmic Violet)
 - 🌿 `GIT: SmartPSTabs (main)` (Git Ember)
-- 🎧 `DSP: FilterPlugin` (DSP Cyan)
-- 🐍 `PY: WavTorch` (Solar Gold)
+- 🐍 `PY: DataModel` (Solar Gold)
 - 📦 `NODE: WebApp (3000)` (Mint Runtime)
 - ⚡ `DEV: BuildEngine` (Azure Sky)
 - 📂 `BOX: Scratchpad` (Ghost Slate)

@@ -3,7 +3,7 @@
     Directly updates the active Windows Terminal tab title, color, and working directory using ANSI escape codes.
 
 .EXAMPLE
-    Set-WindowsTerminalTab -Title "Audio DSP" -Color "#00E5FF" -Icon "antigravity"
+    Set-WindowsTerminalTab -Title "DEV: MyApp" -Color "#61AFEF" -Icon "terminal"
 #>
 function Set-WindowsTerminalTab {
     [CmdletBinding()]

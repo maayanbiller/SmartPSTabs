@@ -40,9 +40,6 @@ function Apply-SmartPSTabsInstantStyling {
     $cmdLine = [System.Environment]::CommandLine
     $isAgent = ($cmdLine -match '\b(agy|antigravity)\b') -or ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
-    $isAudio = ($cleanFolder -match '(?i)(synth|dsp|vst|juce|audio|sound|plugin|pedal|oscillator|filter)') -or
-               ($loc -match '(?i)[\\/](synth|dsp|vst|juce|audio)[\\/]?')
-
     $gitBranch = ""
     try {
         $gitBranch = git -C $loc branch --show-current 2>$null
@@ -52,10 +49,6 @@ function Apply-SmartPSTabsInstantStyling {
         $title = "AGY: $cleanFolder"
         $color = "#BD93F9" # Cosmic Violet
         $icon = "antigravity"
-    } elseif ($isAudio) {
-        $title = "DSP: $cleanFolder"
-        $color = "#00E5FF" # Cyan Neon
-        $icon = "code"
     } elseif ($gitBranch) {
         $title = "GIT: $cleanFolder ($gitBranch)"
         $color = "#F05032" # Flame Orange
