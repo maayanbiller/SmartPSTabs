@@ -8,6 +8,7 @@ using Microsoft.Win32.SafeHandles;
 namespace SmartPSTabs {
     public class TabStateHelper {
         private const string BASE_EVENT_NAME = "Local\\SmartPSTabs_Idle_Event";
+        private const int STARTF_USESTDHANDLES = 0x00000100;
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern SafeFileHandle CreateFile(
@@ -30,6 +31,54 @@ namespace SmartPSTabs {
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint GetConsoleProcessList(uint[] ProcessList, uint ProcessCount);
 
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+        private static extern bool CreateProcess(
+            string lpApplicationName,
+            string lpCommandLine,
+            IntPtr lpProcessAttributes,
+            IntPtr lpThreadAttributes,
+            bool bInheritHandles,
+            uint dwCreationFlags,
+            IntPtr lpEnvironment,
+            string lpCurrentDirectory,
+            ref STARTUPINFO lpStartupInfo,
+            out PROCESS_INFORMATION lpProcessInformation);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct STARTUPINFO {
+            public int cb;
+            public string lpReserved;
+            public string lpDesktop;
+            public string lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize;
+            public int dwXCountChars, dwYCountChars;
+            public int dwFillAttribute;
+            public int dwFlags;
+            public short wShowWindow;
+            public short cbReserved2;
+            public IntPtr lpReserved2;
+            public IntPtr hStdInput;
+            public IntPtr hStdOutput;
+            public IntPtr hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_INFORMATION {
+            public IntPtr hProcess;
+            public IntPtr hThread;
+            public int dwProcessId;
+            public int dwThreadId;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetConsoleCtrlHandler(ConsoleCtrlDelegate HandlerRoutine, bool Add);
+
+        private delegate bool ConsoleCtrlDelegate(int ctrlType);
+        private static ConsoleCtrlDelegate _ctrlHandlerRef; // keep alive to prevent GC collection
+
         public static int GetAgyPid() {
             try {
                 uint[] procs = new uint[32];
@@ -50,7 +99,8 @@ namespace SmartPSTabs {
             if (string.IsNullOrEmpty(seq)) return false;
             bool written = false;
             try {
-                using (SafeFileHandle handle = CreateFile("CONOUT$", 0x40000000, 2, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+                // dwShareMode 3 = FILE_SHARE_READ | FILE_SHARE_WRITE
+                using (SafeFileHandle handle = CreateFile("CONOUT$", 0x40000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
                     if (!handle.IsInvalid) {
                         uint numWritten;
                         written = WriteConsoleW(handle, seq, (uint)seq.Length, out numWritten, IntPtr.Zero);
@@ -83,9 +133,12 @@ namespace SmartPSTabs {
                     try {
                         using (FileStream fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                         using (StreamReader sr = new StreamReader(fs)) {
-                            string line1 = sr.ReadLine();
-                            if (line1 != null && line1.Contains(targetPidStr)) {
-                                return fi.FullName;
+                            for (int lineIdx = 0; lineIdx < 10; lineIdx++) {
+                                string line = sr.ReadLine();
+                                if (line == null) break;
+                                if (line.Contains(targetPidStr)) {
+                                    return fi.FullName;
+                                }
                             }
                         }
                     } catch { }
@@ -93,6 +146,31 @@ namespace SmartPSTabs {
             }
 
             return files.Length > 0 ? files[0].FullName : null;
+        }
+
+        private static bool SpawnWatchdogDetached(string exePath, int agyPid) {
+            try {
+                STARTUPINFO si = new STARTUPINFO();
+                si.cb = Marshal.SizeOf(si);
+                // Explicitly zero out standard handles with STARTF_USESTDHANDLES.
+                // This ensures Go os/exec stdout/stderr anonymous pipe handles are NEVER leaked to the watchdog.
+                si.dwFlags = STARTF_USESTDHANDLES;
+                si.hStdInput = IntPtr.Zero;
+                si.hStdOutput = IntPtr.Zero;
+                si.hStdError = IntPtr.Zero;
+
+                PROCESS_INFORMATION pi = new PROCESS_INFORMATION();
+                string cmdLine = "\"" + exePath + "\" watch " + agyPid;
+
+                // dwCreationFlags = 0 keeps the child attached to the console so it can receive CTRL_C_EVENT and write to CONOUT$
+                bool ok = CreateProcess(null, cmdLine, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi);
+                if (ok) {
+                    CloseHandle(pi.hProcess);
+                    CloseHandle(pi.hThread);
+                    return true;
+                }
+            } catch { }
+            return false;
         }
 
         public static void RunWatchdog(int pid) {
@@ -105,14 +183,21 @@ namespace SmartPSTabs {
                 idleEvent = new EventWaitHandle(false, EventResetMode.ManualReset, eventName);
             } catch { }
 
+            // Register Windows Console Ctrl Handler so Ctrl+C directly resets the tab state immediately!
+            _ctrlHandlerRef = (ctrlType) => {
+                if (ctrlType == 0 || ctrlType == 1) { // CTRL_C_EVENT or CTRL_BREAK_EVENT
+                    WriteVt(stillSeq);
+                    if (idleEvent != null) {
+                        try { idleEvent.Set(); } catch { }
+                    }
+                    return true; // handled, prevent process termination
+                }
+                return false;
+            };
+            SetConsoleCtrlHandler(_ctrlHandlerRef, true);
+
             string logPath = FindLogForPid(pid);
             if (string.IsNullOrEmpty(logPath) || !File.Exists(logPath)) return;
-
-            long lastOffset = 0;
-            try {
-                FileInfo fi = new FileInfo(logPath);
-                lastOffset = fi.Length;
-            } catch { }
 
             Process agyProc = null;
             if (pid > 0) {
@@ -121,54 +206,57 @@ namespace SmartPSTabs {
 
             DateTime deadline = DateTime.UtcNow.AddMinutes(20);
 
-            while (DateTime.UtcNow < deadline) {
-                if (idleEvent != null) {
-                    try {
-                        if (idleEvent.WaitOne(0)) {
-                            // Turn finished normally, exit cleanly
-                            return;
-                        }
-                    } catch { }
-                }
-
-                if (agyProc != null) {
-                    try {
-                        if (agyProc.HasExited) return;
-                    } catch {
-                        return;
+            try {
+                using (FileStream fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (StreamReader sr = new StreamReader(fs, System.Text.Encoding.UTF8)) {
+                    // Position near end of file to catch current turn events
+                    long fileLen = fs.Length;
+                    long startPos = Math.Max(0, fileLen - 1024);
+                    fs.Seek(startPos, SeekOrigin.Begin);
+                    if (startPos > 0) {
+                        // Discard partial line
+                        sr.ReadLine();
                     }
-                }
 
-                Thread.Sleep(50);
-
-                try {
-                    FileInfo fi = new FileInfo(logPath);
-                    fi.Refresh();
-                    if (fi.Length > lastOffset) {
-                        using (FileStream fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
-                            fs.Seek(lastOffset, SeekOrigin.Begin);
-                            using (StreamReader sr = new StreamReader(fs, System.Text.Encoding.UTF8)) {
-                                string newContent = sr.ReadToEnd();
-                                lastOffset = fs.Position;
-
-                                if (newContent.Contains("Cancelling in-progress response") ||
-                                    newContent.Contains("Cancelling conversation") ||
-                                    newContent.Contains("Stream goroutine exited") ||
-                                    newContent.Contains("HandleUserInput called") ||
-                                    newContent.Contains("Stopping conversation stream")) {
-                                    // User interrupted response or turn stream terminated!
-                                    // Set STILL circle immediately
-                                    WriteVt(stillSeq);
-                                    if (idleEvent != null) {
-                                        try { idleEvent.Set(); } catch { }
-                                    }
+                    while (DateTime.UtcNow < deadline) {
+                        if (idleEvent != null) {
+                            try {
+                                if (idleEvent.WaitOne(0)) {
+                                    // Turn finished normally, exit cleanly
                                     return;
                                 }
+                            } catch { }
+                        }
+
+                        if (agyProc != null) {
+                            try {
+                                if (agyProc.HasExited) return;
+                            } catch {
+                                return;
                             }
                         }
+
+                        string line = sr.ReadLine();
+                        if (line != null) {
+                            if (line.Contains("Cancelling in-progress response") ||
+                                line.Contains("Cancelling conversation") ||
+                                line.Contains("Stream goroutine exited") ||
+                                line.Contains("HandleUserInput called") ||
+                                line.Contains("Stopping conversation stream")) {
+                                // User interrupted response or turn stream terminated!
+                                // Set STILL circle immediately
+                                WriteVt(stillSeq);
+                                if (idleEvent != null) {
+                                    try { idleEvent.Set(); } catch { }
+                                }
+                                return;
+                            }
+                        } else {
+                            Thread.Sleep(30);
+                        }
                     }
-                } catch { }
-            }
+                }
+            } catch { }
         }
 
         public static int Main(string[] args) {
@@ -193,22 +281,18 @@ namespace SmartPSTabs {
                 seq = esc + "]9;4;3;0" + esc + "\\";
                 WriteVt(seq);
 
-                // Reset idle event
+                // Stop any stale watchdog for this session before launching a fresh one
                 try {
                     using (EventWaitHandle idleEvent = new EventWaitHandle(false, EventResetMode.ManualReset, eventName)) {
+                        idleEvent.Set();
+                        Thread.Sleep(20);
                         idleEvent.Reset();
                     }
                 } catch { }
 
-                // Spawn background watchdog process to catch user cancellations / stream interrupts
-                try {
-                    ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = Process.GetCurrentProcess().MainModule.FileName;
-                    psi.Arguments = "watch " + agyPid;
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    Process.Start(psi);
-                } catch { }
+                // Spawn background watchdog with STARTF_USESTDHANDLES = Zero so pipe handles are NEVER leaked to Go os/exec
+                string currentExe = Process.GetCurrentProcess().MainModule.FileName;
+                SpawnWatchdogDetached(currentExe, agyPid);
 
             } else if (mode == "still" || mode == "idle" || mode == "rest") {
                 // State 1: Determinate 100% -> Static, Full Circle
