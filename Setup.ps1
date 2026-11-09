@@ -251,25 +251,30 @@ try {
     $pluginDir = Join-Path $geminiConfig "plugins\smartpstabs-plugin"
     if (-not (Test-Path $pluginDir)) { New-Item -ItemType Directory -Path $pluginDir -Force | Out-Null }
 
+    if (Test-Path $binSrc) {
+        Copy-Item -Path $binSrc -Destination "$pluginDir\smart-tab-state.exe" -Force
+    }
+
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
     $pluginJson = @{
         name        = "smartpstabs-plugin"
         displayName = "SmartPSTabs Dynamic Indicators"
         version     = "1.0.0"
         description = "Dynamic tab indicator states for Windows Terminal (spinning circle while working, still circle at rest)"
     } | ConvertTo-Json -Depth 5
-    [System.IO.File]::WriteAllText((Join-Path $pluginDir "plugin.json"), $pluginJson, [System.Text.Encoding]::UTF8)
+    [System.IO.File]::WriteAllText((Join-Path $pluginDir "plugin.json"), $pluginJson, $utf8NoBom)
 
-    $escapedExe = "$localBin\smart-tab-state.exe" -replace '\\', '\\'
     $hooksJson = @{
         "smartpstabs-indicator" = @{
-            SessionStart   = @(@{ type = "command"; command = "`"$escapedExe`" still" })
-            PreInvocation  = @(@{ type = "command"; command = "`"$escapedExe`" busy" })
-            PostInvocation = @(@{ type = "command"; command = "`"$escapedExe`" still" })
-            Stop           = @(@{ type = "command"; command = "`"$escapedExe`" still" })
+            SessionStart   = @(@{ type = "command"; command = "smart-tab-state.exe still" })
+            PreInvocation  = @(@{ type = "command"; command = "smart-tab-state.exe busy" })
+            PostInvocation = @(@{ type = "command"; command = "smart-tab-state.exe still" })
+            Stop           = @(@{ type = "command"; command = "smart-tab-state.exe still" })
         }
     } | ConvertTo-Json -Depth 10
-    [System.IO.File]::WriteAllText((Join-Path $pluginDir "hooks.json"), $hooksJson, [System.Text.Encoding]::UTF8)
-    Write-Step "OK" "Configured lifecycle hooks in $pluginDir\hooks.json"
+    [System.IO.File]::WriteAllText((Join-Path $pluginDir "hooks.json"), $hooksJson, $utf8NoBom)
+    Write-Step "OK" "Configured lifecycle hooks in $pluginDir\hooks.json (UTF-8 without BOM)"
 
     # Ensure plugin is enabled in config.json
     $cfgFile = Join-Path $geminiConfig "config.json"

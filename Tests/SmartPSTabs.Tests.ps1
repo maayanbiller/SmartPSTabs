@@ -568,10 +568,17 @@ Describe "SmartPSTabs Test Suite" {
             $res | Should Be "{}"
         }
 
-        It "Antigravity plugin and lifecycle hooks are properly configured" {
+        It "Antigravity plugin and lifecycle hooks are properly configured without UTF-8 BOM" {
             $pluginDir = "C:\Users\maaya\.gemini\config\plugins\smartpstabs-plugin"
             (Test-Path "$pluginDir\plugin.json") | Should Be $true
             (Test-Path "$pluginDir\hooks.json") | Should Be $true
+
+            # Verify NO UTF-8 BOM
+            $b1 = [System.IO.File]::ReadAllBytes("$pluginDir\plugin.json")
+            ($b1[0] -eq 239 -and $b1[1] -eq 187 -and $b1[2] -eq 191) | Should Be $false
+            $b2 = [System.IO.File]::ReadAllBytes("$pluginDir\hooks.json")
+            ($b2[0] -eq 239 -and $b2[1] -eq 187 -and $b2[2] -eq 191) | Should Be $false
+
             $hooksRaw = [System.IO.File]::ReadAllText("$pluginDir\hooks.json", [System.Text.Encoding]::UTF8)
             $hooks = $hooksRaw | ConvertFrom-Json
             $hooks.psobject.Properties['smartpstabs-indicator'] | Should Not BeNullOrEmpty
