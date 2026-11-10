@@ -123,15 +123,12 @@ function Test-SmartPSTabsTrigger {
         }
     }
 
-    # C) Check if agy is running as a child process of THIS specific tab ($PID)
-    if (-not $agentTrigger -and $newCommandExecuted) {
-        try {
-            $childAgy = Get-CimInstance Win32_Process -Filter "ParentProcessId = $PID and Name = 'agy.exe'" -ErrorAction SilentlyContinue
-            if ($childAgy) {
-                $agentTrigger = $true
-                $lastCommandLine = "Active agy child process in this tab"
-            }
-        } catch { }
+    # C) Check if session is marked as AGY
+    if (-not $agentTrigger) {
+        if (($env:SMARTPSTABS_IS_AGY -eq "1") -or ($global:SmartPSTabs_IsAgySession -eq $true)) {
+            $agentTrigger = $true
+            $lastCommandLine = "Active agy session in this tab"
+        }
     }
 
     # 4. Condition 4: Path Change ($PWD has changed)

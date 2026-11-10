@@ -38,7 +38,11 @@ function Apply-SmartPSTabsInstantStyling {
     $icon = "terminal"
 
     $cmdLine = [System.Environment]::CommandLine
-    $isAgent = ($cmdLine -match '\b(agy|antigravity)\b') -or ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
+    $isAgent = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
+               ($global:SmartPSTabs_IsAgySession -eq $true) -or
+               ($global:SmartPSTabs_CurrentTitle -match '^(\p{So}\s*)?AGY:') -or
+               ($cmdLine -match '\b(agy|antigravity)\b') -or
+               ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
     $gitBranch = ""
     try {
@@ -156,6 +160,13 @@ function Start-SmartPSTabsBackgroundUpdate {
     $global:SmartPSTabs_InitialUpdateDone = $true
     $global:SmartPSTabs_LastTriggerReason = $Reason
 
+    # Detect if active session is an AGY session
+    $isAgentSession = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
+                      ($global:SmartPSTabs_IsAgySession -eq $true) -or
+                      ($global:SmartPSTabs_CurrentTitle -match '^(\p{So}\s*)?AGY:') -or
+                      ([System.Environment]::CommandLine -match '\b(agy|antigravity)\b') -or
+                      ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
+
     # Create background PowerShell instance (Runspace)
     try {
         $ps = [System.Management.Automation.PowerShell]::Create()
@@ -171,6 +182,7 @@ function Start-SmartPSTabsBackgroundUpdate {
         $ps.AddArgument($recentCmds) | Out-Null
         $ps.AddArgument($lastCmd) | Out-Null
         $ps.AddArgument($iconsDir) | Out-Null
+        $ps.AddArgument([bool]$isAgentSession) | Out-Null
 
         $global:SmartPSTabs_PowerShellInstance = $ps
         $global:SmartPSTabs_AsyncResult = $ps.BeginInvoke()
@@ -215,6 +227,21 @@ function Update-SmartPSTabsUIFromBackground {
         if ($results -and $results.Count -gt 0) {
             $data = $results[0]
             if ($data.Success) {
+                # AGY Absolute Priority Guard: Every AGY tab MUST always be AGY tag only
+                $isAgy = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
+                         ($global:SmartPSTabs_IsAgySession -eq $true) -or
+                         ($global:SmartPSTabs_CurrentTitle -match '^(\p{So}\s*)?AGY:') -or
+                         ([System.Environment]::CommandLine -match '\b(agy|antigravity)\b')
+                if ($isAgy) {
+                    if ($data.TabName -notmatch '^AGY:') {
+                        $stripped = $data.TabName -replace '^[A-Z0-9_-]+:\s*', ''
+                        if ([string]::IsNullOrWhiteSpace($stripped)) { $stripped = (Split-Path $loc -Leaf) }
+                        $data.TabName = "AGY: $stripped"
+                    }
+                    $data.Color = "#BD93F9" # Cosmic Violet
+                    $data.IconPath = "antigravity"
+                }
+
                 # Resolve physical icon path (.ico / .png)
                 $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $data.IconPath
 

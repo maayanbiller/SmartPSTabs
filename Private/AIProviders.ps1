@@ -18,7 +18,8 @@ function Get-SmartPSTabsAIWorkerScript {
             [string]$GitInfo,
             [string]$RecentCommands,
             [string]$LastCommand,
-            [string]$IconsDir
+            [string]$IconsDir,
+            [bool]$IsAgentSession = $false
         )
 
         # Ensure TLS 1.2 for .NET Framework in Windows PowerShell 5.1
@@ -63,12 +64,19 @@ Session Context:
 - Last Executed Command: $(if ($LastCommand) { $LastCommand } else { 'Session opened' })
 - Recent Command History:
 $(if ($RecentCommands) { $RecentCommands } else { '(None yet)' })
+- Is Antigravity / AI Agent Session: $(if ($IsAgentSession) { 'YES (Antigravity agy active)' } else { 'No' })
 
 Bilingual & International Context Guidelines:
 - The user operates in bilingual / international environments (e.g., Hebrew Windows OneDrive folders like 'מסמכים' for Documents, university projects, or bilingual codebases).
 - If encountering standard localized folders like 'מסמכים', interpret them correctly as 'Documents' (e.g. 'BGU Documents', 'Personal Docs').
 - Generate clean, concise, professional English titles (or appropriate transliteration/context) reflecting the actual task or workspace.
 - Never output question marks '???' or mangle non-ASCII characters.
+
+CRITICAL AGY RULE (TOP PRIORITY):
+- If this is an Antigravity / AI Agent session, the domain tag MUST ALWAYS BE 'AGY' (e.g. 'AGY: $FolderName', 'AGY: SmartTabs').
+- NEVER use 'BOX', 'DEV', 'GIT', 'PY', 'NODE', or any other tag for an AGY tab, even if the directory is named 'temp', 'scratch', or 'sandbox'.
+- The color MUST strictly be '#BD93F9' (Cosmic Violet).
+- The icon_path MUST strictly be 'antigravity'.
 
 Output Requirements:
 You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
@@ -191,6 +199,18 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                 if ($parsed.icon_path) {
                     $result.IconPath = [string]$parsed.icon_path.Trim()
                 }
+
+                # Enforce AGY Priority Guard on AI output
+                if ($IsAgentSession -or ($env:SMARTPSTABS_IS_AGY -eq "1")) {
+                    if ($result.TabName -notmatch '^AGY:') {
+                        $stripped = $result.TabName -replace '^[A-Z0-9_-]+:\s*', ''
+                        if ([string]::IsNullOrWhiteSpace($stripped)) { $stripped = $FolderName }
+                        $result.TabName = "AGY: $stripped"
+                    }
+                    $result.Color = "#BD93F9" # Cosmic Violet
+                    $result.IconPath = "antigravity"
+                }
+
                 $result.Success = $true
             } catch {
                 $result.Error = "JSON parse error: $($_.Exception.Message)"
@@ -224,8 +244,10 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
             # Combined context for heuristic matching
             $allContext = "$LastCommand `n $RecentCommands `n $Path"
 
-            # 2. Antigravity / AI Agent session detection
-            $isAgent = ($allContext -match '\b(agy|antigravity|gemini|claude|copilot|cursor|chatgpt)\b') -or
+            # 2. Antigravity / AI Agent session detection (Top Priority)
+            $isAgent = $IsAgentSession -or
+                       ($env:SMARTPSTABS_IS_AGY -eq "1") -or
+                       ($allContext -match '\b(agy|antigravity|gemini|claude|copilot|cursor|chatgpt)\b') -or
                        ($Path -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
             # 3. Git repository & branch detection

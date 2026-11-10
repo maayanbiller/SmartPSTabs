@@ -360,6 +360,14 @@ Describe "SmartPSTabs Test Suite" {
             $res.IconPath | Should Be "antigravity"
         }
 
+        It "Classifies AGY session in a Sandbox or temp directory strictly as AGY and never BOX" {
+            $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "agy" $script:iconsDir $true
+            $res.Success | Should Be $true
+            $res.TabName | Should Match "AGY:.*Sandbox"
+            $res.Color | Should Be "#BD93F9"
+            $res.IconPath | Should Be "antigravity"
+        }
+
         It "Classifies Sandbox or temporary workspace with ghost slate color and terminal icon" {
             $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "Get-ChildItem" $script:iconsDir
             $res.Success | Should Be $true

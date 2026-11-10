@@ -233,6 +233,7 @@ function Sync-WindowsTerminalProfileIcon {
                 commandline = "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
                 icon        = $agyLogoPath
                 tabColor    = "#BD93F9"
+                environment = [PSCustomObject]@{ SMARTPSTABS_IS_AGY = "1" }
                 hidden      = $false
             }
             $settings.profiles.list += $newAgyProfile
@@ -244,6 +245,10 @@ function Sync-WindowsTerminalProfileIcon {
             }
             if ($agyProfile.tabColor -ne "#BD93F9") {
                 $agyProfile.tabColor = "#BD93F9"
+                $needsWrite = $true
+            }
+            if (-not $agyProfile.environment -or $agyProfile.environment.SMARTPSTABS_IS_AGY -ne "1") {
+                $agyProfile | Add-Member -NotePropertyName environment -NotePropertyValue ([PSCustomObject]@{ SMARTPSTABS_IS_AGY = "1" }) -Force
                 $needsWrite = $true
             }
         }

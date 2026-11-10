@@ -19,6 +19,10 @@ function agy {
     )
 
     # 1. PRE-EXECUTION HOOK (Instant in-place styling in < 0.5ms)
+    $global:SmartPSTabs_IsAgySession = $true
+    $env:SMARTPSTABS_IS_AGY = "1"
+    $global:SmartPSTabs_TitlePinned = $true
+
     $loc = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
     if (-not $loc) { $loc = (Get-Location).Path }
     $folder = Split-Path $loc -Leaf
@@ -52,6 +56,9 @@ function agy {
     } finally {
         # 3. POST-EXECUTION HOOK
         # Runs the millisecond agy exits, before the next prompt renders
+        $global:SmartPSTabs_TitlePinned = $false
+        $global:SmartPSTabs_IsAgySession = $false
+        $env:SMARTPSTABS_IS_AGY = "0"
         try {
             [Console]::Write((Format-ClearTerminalProgressAnsi))
             Apply-SmartPSTabsInstantStyling
