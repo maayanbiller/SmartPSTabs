@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Icon resolution and Windows Terminal profile sync helper functions.
 .DESCRIPTION
@@ -233,7 +233,6 @@ function Sync-WindowsTerminalProfileIcon {
                 commandline = "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
                 icon        = $agyLogoPath
                 tabColor    = "#BD93F9"
-                environment = [PSCustomObject]@{ SMARTPSTABS_IS_AGY = "1" }
                 hidden      = $false
             }
             $settings.profiles.list += $newAgyProfile
@@ -247,8 +246,11 @@ function Sync-WindowsTerminalProfileIcon {
                 $agyProfile.tabColor = "#BD93F9"
                 $needsWrite = $true
             }
-            if (-not $agyProfile.environment -or $agyProfile.environment.SMARTPSTABS_IS_AGY -ne "1") {
-                $agyProfile | Add-Member -NotePropertyName environment -NotePropertyValue ([PSCustomObject]@{ SMARTPSTABS_IS_AGY = "1" }) -Force
+            if ($agyProfile.PSObject.Properties['environment'] -and $agyProfile.environment.PSObject.Properties['SMARTPSTABS_IS_AGY']) {
+                $agyProfile.environment.PSObject.Properties.Remove('SMARTPSTABS_IS_AGY')
+                if (-not $agyProfile.environment.PSObject.Properties.Count) {
+                    $agyProfile.PSObject.Properties.Remove('environment')
+                }
                 $needsWrite = $true
             }
         }

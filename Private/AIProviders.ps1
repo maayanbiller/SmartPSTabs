@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Cloud AI provider integrations (Google Gemini & OpenAI) with robust offline heuristics for SmartPSTabs.
 #>
@@ -77,6 +77,7 @@ CRITICAL AGY RULE (TOP PRIORITY):
 - NEVER use 'BOX', 'DEV', 'GIT', 'PY', 'NODE', or any other tag for an AGY tab, even if the directory is named 'temp', 'scratch', or 'sandbox'.
 - The color MUST strictly be '#BD93F9' (Cosmic Violet).
 - The icon_path MUST strictly be 'antigravity'.
+- Conversely, if "Is Antigravity / AI Agent Session" is "No", do NOT use the 'AGY' tag or Cosmic Violet (#BD93F9) even if 'agy' appears in Recent Command History (that session has already exited).
 
 Output Requirements:
 You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
@@ -244,10 +245,9 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
             # Combined context for heuristic matching
             $allContext = "$LastCommand `n $RecentCommands `n $Path"
 
-            # 2. Antigravity / AI Agent session detection (Top Priority)
+            # 2. Antigravity / AI Agent session detection (Top Priority, never inferred from exited command history)
             $isAgent = $IsAgentSession -or
                        ($env:SMARTPSTABS_IS_AGY -eq "1") -or
-                       ($allContext -match '\b(agy|antigravity|gemini|claude|copilot|cursor|chatgpt)\b') -or
                        ($Path -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
             # 3. Git repository & branch detection

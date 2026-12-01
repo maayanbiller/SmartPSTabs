@@ -29,10 +29,14 @@ function Enable-SmartPSTabs {
     Initialize-SmartPSTabsSessionState
     $global:SmartPSTabs_Enabled = $true
 
-    # Apply instant local heuristic styling immediately so tab is never unstyled
-    try {
-        Apply-SmartPSTabsInstantStyling
-    } catch { }
+    # Apply instant local heuristic styling immediately for interactive consoles
+    $isRedirected = $false
+    try { $isRedirected = [Console]::IsOutputRedirected } catch { }
+    if (-not $isRedirected) {
+        try {
+            Apply-SmartPSTabsInstantStyling
+        } catch { }
+    }
 
     # Hook prompt
     function global:prompt {
@@ -57,18 +61,45 @@ function Enable-SmartPSTabs {
                 Update-SmartPSTabsUIFromBackground
             } catch { }
 
+            $currentPath = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
+            if (-not $currentPath) { $currentPath = (Get-Location).Path }
+
+            # AGY Exit Safety Net: if Ctrl+C/Esc bypassed agy's finally block, reset AGY state at the next prompt
+            if (($global:SmartPSTabs_IsAgySession -eq $true) -or
+                ($env:SMARTPSTABS_IS_AGY -eq "1") -or
+                ((-not $global:SmartPSTabs_TitlePinned) -and ($global:SmartPSTabs_CurrentTitle -match '^AGY:') -and ($currentPath -notmatch '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')) ) {
+                $global:SmartPSTabs_IsAgySession = $false
+                $env:SMARTPSTABS_IS_AGY = "0"
+                $global:SmartPSTabs_CurrentTitle = ""
+                $global:SmartPSTabs_CurrentColor = ""
+                try {
+                    Apply-SmartPSTabsInstantStyling
+                } catch { }
+            } elseif (($currentPath -ne $global:SmartPSTabs_LastStyledPath) -and (-not $global:SmartPSTabs_TitlePinned)) {
+                # Instant workspace update (< 1ms), bypassing the 15s AI cooldown on directory change
+                try {
+                    Apply-SmartPSTabsInstantStyling
+                } catch { }
+                $global:SmartPSTabs_LastStyledPath = $currentPath
+            }
+
             # Guaranteed progress clearing: ensure OSC 9;4 progress ring is cleared whenever user is at prompt
             try {
                 [Console]::Write((Format-ClearTerminalProgressAnsi))
             } catch { }
 
-            # Re-assert SmartPSTabs title if active, preventing default prompt or conhost from overwriting it
+            # Always re-assert BOTH title and tab color so tabs never lose styling over time
             if ($global:SmartPSTabs_CurrentTitle) {
                 try {
                     if ($Host.UI.RawUI.WindowTitle -ne $global:SmartPSTabs_CurrentTitle) {
                         $Host.UI.RawUI.WindowTitle = $global:SmartPSTabs_CurrentTitle
                     }
                     [Console]::Write((Format-TerminalTitleAnsi -Title $global:SmartPSTabs_CurrentTitle))
+                } catch { }
+            }
+            if ($global:SmartPSTabs_CurrentColor) {
+                try {
+                    [Console]::Write((Format-TerminalTabColorAnsi -HexColor $global:SmartPSTabs_CurrentColor))
                 } catch { }
             }
 

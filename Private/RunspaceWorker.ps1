@@ -37,11 +37,8 @@ function Apply-SmartPSTabsInstantStyling {
     $color = "#61AFEF"
     $icon = "terminal"
 
-    $cmdLine = [System.Environment]::CommandLine
     $isAgent = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
                ($global:SmartPSTabs_IsAgySession -eq $true) -or
-               ($global:SmartPSTabs_CurrentTitle -match '^(\p{So}\s*)?AGY:') -or
-               ($cmdLine -match '\b(agy|antigravity)\b') -or
                ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
     $gitBranch = ""
@@ -72,9 +69,10 @@ function Apply-SmartPSTabsInstantStyling {
     }
 
     $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $icon
-    $global:SmartPSTabs_CurrentTitle = $title
-    $global:SmartPSTabs_CurrentColor = $color
-    $global:SmartPSTabs_CurrentIcon  = $resolvedIcon
+    $global:SmartPSTabs_CurrentTitle   = $title
+    $global:SmartPSTabs_CurrentColor   = $color
+    $global:SmartPSTabs_CurrentIcon    = $resolvedIcon
+    $global:SmartPSTabs_LastStyledPath = $loc
 
     Apply-TerminalTabUI -Title $title -Color $color -CwdPath $loc -IconPath $resolvedIcon -ClearRing
 }
@@ -105,7 +103,7 @@ function Start-SmartPSTabsBackgroundUpdate {
             } catch { }
             $global:SmartPSTabs_PowerShellInstance = $null
             $global:SmartPSTabs_AsyncResult = $null
-            [Console]::Write((Format-ClearTerminalColorAnsi))
+            [Console]::Write((Format-ClearTerminalProgressAnsi))
         } else {
             if (-not $Force) { return }
             # If Forced while running, cleanly stop and dispose the existing instance before re-creating
@@ -163,8 +161,6 @@ function Start-SmartPSTabsBackgroundUpdate {
     # Detect if active session is an AGY session
     $isAgentSession = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
                       ($global:SmartPSTabs_IsAgySession -eq $true) -or
-                      ($global:SmartPSTabs_CurrentTitle -match '^(\p{So}\s*)?AGY:') -or
-                      ([System.Environment]::CommandLine -match '\b(agy|antigravity)\b') -or
                       ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
     # Create background PowerShell instance (Runspace)
@@ -229,9 +225,7 @@ function Update-SmartPSTabsUIFromBackground {
             if ($data.Success) {
                 # AGY Absolute Priority Guard: Every AGY tab MUST always be AGY tag only
                 $isAgy = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
-                         ($global:SmartPSTabs_IsAgySession -eq $true) -or
-                         ($global:SmartPSTabs_CurrentTitle -match '^(\p{So}\s*)?AGY:') -or
-                         ([System.Environment]::CommandLine -match '\b(agy|antigravity)\b')
+                         ($global:SmartPSTabs_IsAgySession -eq $true)
                 if ($isAgy) {
                     if ($data.TabName -notmatch '^AGY:') {
                         $stripped = $data.TabName -replace '^[A-Z0-9_-]+:\s*', ''

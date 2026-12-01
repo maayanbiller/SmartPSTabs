@@ -376,6 +376,14 @@ Describe "SmartPSTabs Test Suite" {
             $res.IconPath | Should Be "terminal"
         }
 
+        It "Does NOT classify a normal directory as AGY solely because 'agy' appears in RecentCommands or LastCommand" {
+            $res = & $script:worker "Fallback" "" "" "C:\Projects\NormalApp" "NormalApp" "" "- agy --version`n- dir" "agy" $script:iconsDir $false
+            $res.Success | Should Be $true
+            $res.TabName | Should Not Match "^AGY:"
+            $res.TabName | Should Match "DEV:.*NormalApp"
+            $res.Color | Should Be "#61AFEF"
+        }
+
         It "Classifies Python workspace with solar yellow color and python icon" {
             $res = & $script:worker "Fallback" "" "" "C:\Projects\DataModel" "DataModel" "" "" "pytest tests/ -v" $script:iconsDir
             $res.Success | Should Be $true
@@ -568,11 +576,69 @@ Describe "SmartPSTabs Test Suite" {
             $content | Should Match 'Format-ClearTerminalProgressAnsi'
         }
 
+        It "Apply-SmartPSTabsInstantStyling clears AGY styling after exiting agy session" {
+            $origTitle = $global:SmartPSTabs_CurrentTitle
+            $origColor = $global:SmartPSTabs_CurrentColor
+            $origAgy   = $global:SmartPSTabs_IsAgySession
+            $origEnv   = $env:SMARTPSTABS_IS_AGY
+            try {
+                $global:SmartPSTabs_CurrentTitle = "AGY: MyApp"
+                $global:SmartPSTabs_CurrentColor = "#BD93F9"
+                $global:SmartPSTabs_IsAgySession = $false
+                $env:SMARTPSTABS_IS_AGY = "0"
+
+                Push-Location $env:TEMP
+                Apply-SmartPSTabsInstantStyling
+                $global:SmartPSTabs_CurrentTitle | Should Not Match "^AGY:"
+                $global:SmartPSTabs_CurrentColor | Should Not Be "#BD93F9"
+            } finally {
+                Pop-Location
+                $global:SmartPSTabs_CurrentTitle = $origTitle
+                $global:SmartPSTabs_CurrentColor = $origColor
+                $global:SmartPSTabs_IsAgySession = $origAgy
+                $env:SMARTPSTABS_IS_AGY = $origEnv
+            }
+        }
+
         It "smart-tab-state.exe exists and handles still and busy modes with valid JSON" {
             $binPath = "C:\Users\maaya\.smartpstabs\bin\smart-tab-state.exe"
             (Test-Path $binPath) | Should Be $true
             $res = & $binPath still
             $res | Should Be "{}"
+        }
+
+        It "smart-tab-state.exe stop handles fullyIdle=false and subagent payloads cleanly" {
+            $binPath = "C:\Users\maaya\.smartpstabs\bin\smart-tab-state.exe"
+
+            $psi1 = New-Object System.Diagnostics.ProcessStartInfo
+            $psi1.FileName = $binPath
+            $psi1.Arguments = "stop"
+            $psi1.UseShellExecute = $false
+            $psi1.RedirectStandardInput = $true
+            $psi1.RedirectStandardOutput = $true
+            $psi1.CreateNoWindow = $true
+            $p1 = [System.Diagnostics.Process]::Start($psi1)
+            $p1.StandardInput.Write('{"conversationId":"root-1","fullyIdle":false,"terminationReason":"NO_TOOL_CALL"}')
+            $p1.StandardInput.Close()
+            $out1 = $p1.StandardOutput.ReadToEnd().Trim()
+            $p1.WaitForExit()
+            $p1.ExitCode | Should Be 0
+            $out1 | Should Be "{}"
+
+            $psi2 = New-Object System.Diagnostics.ProcessStartInfo
+            $psi2.FileName = $binPath
+            $psi2.Arguments = "stop"
+            $psi2.UseShellExecute = $false
+            $psi2.RedirectStandardInput = $true
+            $psi2.RedirectStandardOutput = $true
+            $psi2.CreateNoWindow = $true
+            $p2 = [System.Diagnostics.Process]::Start($psi2)
+            $p2.StandardInput.Write('{"conversationId":"sub-1","parentConversationId":"root-1","fullyIdle":true}')
+            $p2.StandardInput.Close()
+            $out2 = $p2.StandardOutput.ReadToEnd().Trim()
+            $p2.WaitForExit()
+            $p2.ExitCode | Should Be 0
+            $out2 | Should Be "{}"
         }
 
         It "Antigravity plugin and lifecycle hooks are properly configured without UTF-8 BOM" {
@@ -589,8 +655,10 @@ Describe "SmartPSTabs Test Suite" {
             $hooksRaw = [System.IO.File]::ReadAllText("$pluginDir\hooks.json", [System.Text.Encoding]::UTF8)
             $hooks = $hooksRaw | ConvertFrom-Json
             $hooks.psobject.Properties['smartpstabs-indicator'] | Should Not BeNullOrEmpty
+            $hooks.'smartpstabs-indicator'.SessionStart[0].command | Should Match 'smart-tab-state\.exe.*session'
             $hooks.'smartpstabs-indicator'.PreInvocation[0].command | Should Match 'smart-tab-state\.exe.*busy'
-            $hooks.'smartpstabs-indicator'.PostInvocation[0].command | Should Match 'smart-tab-state\.exe.*still'
+            $hooks.'smartpstabs-indicator'.Stop[0].command | Should Match 'smart-tab-state\.exe.*stop'
+            $hooks.'smartpstabs-indicator'.psobject.Properties['PostInvocation'] | Should BeNullOrEmpty
         }
     }
 }

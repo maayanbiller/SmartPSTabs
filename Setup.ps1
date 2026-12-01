@@ -271,10 +271,9 @@ try {
 
     $hooksJson = @{
         "smartpstabs-indicator" = @{
-            SessionStart   = @(@{ type = "command"; command = "smart-tab-state.exe still" })
-            PreInvocation  = @(@{ type = "command"; command = "smart-tab-state.exe busy" })
-            PostInvocation = @(@{ type = "command"; command = "smart-tab-state.exe still" })
-            Stop           = @(@{ type = "command"; command = "smart-tab-state.exe still" })
+            SessionStart  = @(@{ type = "command"; command = "smart-tab-state.exe session" })
+            PreInvocation = @(@{ type = "command"; command = "smart-tab-state.exe busy" })
+            Stop          = @(@{ type = "command"; command = "smart-tab-state.exe stop" })
         }
     } | ConvertTo-Json -Depth 10
     [System.IO.File]::WriteAllText((Join-Path $pluginDir "hooks.json"), $hooksJson, $utf8NoBom)

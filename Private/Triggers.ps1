@@ -30,6 +30,12 @@ function Initialize-SmartPSTabsSessionState {
         $global:SmartPSTabs_LastPath = $loc
     }
 
+    if ($null -eq $global:SmartPSTabs_LastStyledPath) {
+        $loc = $ExecutionContext.SessionState.Path.CurrentLocation.ProviderPath
+        if (-not $loc) { $loc = (Get-Location).Path }
+        $global:SmartPSTabs_LastStyledPath = $loc
+    }
+
     if ($null -eq $global:SmartPSTabs_LastHistoryId) {
         $last = Get-History -Count 1 -ErrorAction SilentlyContinue
         $global:SmartPSTabs_LastHistoryId = if ($last) { $last.Id } else { 0 }
@@ -114,16 +120,7 @@ function Test-SmartPSTabsTrigger {
         $agentTrigger = $true
     }
 
-    # B) Check session startup commandline (catches tabs spawned with 'agy')
-    if (-not $agentTrigger) {
-        $cmdLine = [System.Environment]::CommandLine
-        if ($cmdLine -match '\b(agy|antigravity)\b') {
-            $agentTrigger = $true
-            $lastCommandLine = "Session launched with agy"
-        }
-    }
-
-    # C) Check if session is marked as AGY
+    # B) Check if session is currently active as AGY
     if (-not $agentTrigger) {
         if (($env:SMARTPSTABS_IS_AGY -eq "1") -or ($global:SmartPSTabs_IsAgySession -eq $true)) {
             $agentTrigger = $true
