@@ -33,40 +33,22 @@ function Apply-SmartPSTabsInstantStyling {
     }
     if ([string]::IsNullOrWhiteSpace($cleanFolder)) { $cleanFolder = "Workspace" }
 
-    $title = "DEV: $cleanFolder"
-    $color = "#61AFEF"
-    $icon = "terminal"
-
     $isAgent = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
                ($global:SmartPSTabs_IsAgySession -eq $true) -or
                ($loc -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
-    $gitBranch = ""
-    try {
-        $gitBranch = git -C $loc branch --show-current 2>$null
-    } catch { }
+    $prefix = if ($isAgent) { "AGY" } else { "DEV" }
+    $color  = if ($isAgent) { "#BD93F9" } else { "#61AFEF" }
+    $icon   = if ($isAgent) { "antigravity" } else { "terminal" }
 
-    if ($isAgent) {
-        $title = "AGY: $cleanFolder"
-        $color = "#BD93F9" # Cosmic Violet
-        $icon = "antigravity"
-    } elseif ($gitBranch) {
-        $title = "GIT: $cleanFolder ($gitBranch)"
-        $color = "#F05032" # Flame Orange
-        $icon = "git"
-    } elseif (Test-Path -LiteralPath (Join-Path $loc "package.json")) {
-        $title = "NODE: $cleanFolder"
-        $color = "#50FA7B" # Mint Runtime
-        $icon = "code"
-    } elseif ((Test-Path -LiteralPath (Join-Path $loc "pyproject.toml")) -or (Test-Path -LiteralPath (Join-Path $loc "requirements.txt"))) {
-        $title = "PY: $cleanFolder"
-        $color = "#F1FA8C" # Solar Gold
-        $icon = "python"
-    } elseif ($cleanFolder -match '(?i)(temp|scratch|sandbox|box|test)') {
-        $title = "BOX: $cleanFolder"
-        $color = "#64748B" # Ghost Slate
-        $icon = "terminal"
+    $body = $cleanFolder.Trim()
+    if ($body.Length -gt 18) {
+        $cut = $body.LastIndexOf(' ', 18)
+        $body = if ($cut -gt 0) { $body.Substring(0, $cut).Trim() } else { $body.Substring(0, 18).Trim() }
+        $body = $body.TrimEnd(':', ',', '-', '&', '.', '/', ' ')
     }
+    if ([string]::IsNullOrWhiteSpace($body)) { $body = "Workspace" }
+    $title = "${prefix}: $body"
 
     $resolvedIcon = Resolve-SmartPSTabsIconPath -IconIdentifier $icon
     $global:SmartPSTabs_CurrentTitle   = $title
@@ -223,17 +205,19 @@ function Update-SmartPSTabsUIFromBackground {
         if ($results -and $results.Count -gt 0) {
             $data = $results[0]
             if ($data.Success) {
-                # AGY Absolute Priority Guard: Every AGY tab MUST always be AGY tag only
+                # Enforce strict 2-class taxonomy: AGY (Cosmic Violet) vs DEV (Azure Sky)
                 $isAgy = ($env:SMARTPSTABS_IS_AGY -eq "1") -or
                          ($global:SmartPSTabs_IsAgySession -eq $true)
+                $stripped = $data.TabName -replace '^[A-Z0-9_-]+:\s*', ''
+                if ([string]::IsNullOrWhiteSpace($stripped)) { $stripped = (Split-Path $loc -Leaf) }
                 if ($isAgy) {
-                    if ($data.TabName -notmatch '^AGY:') {
-                        $stripped = $data.TabName -replace '^[A-Z0-9_-]+:\s*', ''
-                        if ([string]::IsNullOrWhiteSpace($stripped)) { $stripped = (Split-Path $loc -Leaf) }
-                        $data.TabName = "AGY: $stripped"
-                    }
+                    $data.TabName = "AGY: $stripped"
                     $data.Color = "#BD93F9" # Cosmic Violet
                     $data.IconPath = "antigravity"
+                } else {
+                    $data.TabName = "DEV: $stripped"
+                    $data.Color = "#61AFEF" # Azure Sky
+                    $data.IconPath = "terminal"
                 }
 
                 # Resolve physical icon path (.ico / .png)

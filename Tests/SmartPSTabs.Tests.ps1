@@ -10,8 +10,8 @@
     3. Output Hygiene: Zero stdout noise or pipeline pollution during module import and prompt execution.
     4. Tab Title Durability: Custom tab titles pinned by Set-WindowsTerminalTab are preserved across
        prompt renderings and not overwritten by auto-triggers or conhost resets.
-    5. Offline and Local Heuristics: Accurate local tab classification for Git, Antigravity/AGY,
-       Python, Node, Sandbox, and generic shells without network dependencies.
+    5. Offline and Local Heuristics: Accurate local 2-class tab classification (AGY vs DEV)
+       without network dependencies.
     6. Performance and Rate Limiting: Sub-100ms asynchronous runspace spawning and cooldown safety.
 #>
 
@@ -343,12 +343,12 @@ Describe "SmartPSTabs Test Suite" {
             $script:iconsDir = Get-SmartPSTabsIconsDirectory
         }
 
-        It "Classifies Git repository correctly with branch name flame orange color and git icon" {
+        It "Classifies Git repository strictly as DEV with azure sky color and terminal icon" {
             $res = & $script:worker "Fallback" "" "" "C:\Projects\GitClientApp" "GitClientApp" "Git branch: feature/audio-filter" "" "git commit" $script:iconsDir
             $res.Success | Should Be $true
-            $res.TabName | Should Match "GIT:.*GitClientApp"
-            $res.Color | Should Be "#F05032"
-            $res.IconPath | Should Be "git"
+            $res.TabName | Should Match "DEV:.*GitClientApp"
+            $res.Color | Should Be "#61AFEF"
+            $res.IconPath | Should Be "terminal"
             $res.Source | Should Be "Fallback"
         }
 
@@ -360,7 +360,7 @@ Describe "SmartPSTabs Test Suite" {
             $res.IconPath | Should Be "antigravity"
         }
 
-        It "Classifies AGY session in a Sandbox or temp directory strictly as AGY and never BOX" {
+        It "Classifies AGY session in a Sandbox or temp directory strictly as AGY and never DEV" {
             $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "agy" $script:iconsDir $true
             $res.Success | Should Be $true
             $res.TabName | Should Match "AGY:.*Sandbox"
@@ -368,11 +368,11 @@ Describe "SmartPSTabs Test Suite" {
             $res.IconPath | Should Be "antigravity"
         }
 
-        It "Classifies Sandbox or temporary workspace with ghost slate color and terminal icon" {
+        It "Classifies Sandbox or temporary workspace strictly as DEV with azure sky color and terminal icon" {
             $res = & $script:worker "Fallback" "" "" "C:\Temp\Sandbox" "Sandbox" "" "" "Get-ChildItem" $script:iconsDir
             $res.Success | Should Be $true
-            $res.TabName | Should Match "BOX:.*Sandbox"
-            $res.Color | Should Be "#64748B"
+            $res.TabName | Should Match "DEV:.*Sandbox"
+            $res.Color | Should Be "#61AFEF"
             $res.IconPath | Should Be "terminal"
         }
 
@@ -384,20 +384,20 @@ Describe "SmartPSTabs Test Suite" {
             $res.Color | Should Be "#61AFEF"
         }
 
-        It "Classifies Python workspace with solar yellow color and python icon" {
+        It "Classifies Python workspace strictly as DEV with azure sky color and terminal icon" {
             $res = & $script:worker "Fallback" "" "" "C:\Projects\DataModel" "DataModel" "" "" "pytest tests/ -v" $script:iconsDir
             $res.Success | Should Be $true
-            $res.TabName | Should Match "PY:.*DataModel"
-            $res.Color | Should Be "#F1FA8C"
-            $res.IconPath | Should Be "python"
+            $res.TabName | Should Match "DEV:.*DataModel"
+            $res.Color | Should Be "#61AFEF"
+            $res.IconPath | Should Be "terminal"
         }
 
-        It "Classifies Node workspace with emerald green color and code icon" {
+        It "Classifies Node workspace strictly as DEV with azure sky color and terminal icon" {
             $res = & $script:worker "Fallback" "" "" "C:\Projects\ViteApp" "ViteApp" "" "" "npm run build" $script:iconsDir
             $res.Success | Should Be $true
-            $res.TabName | Should Match "NODE:.*ViteApp"
-            $res.Color | Should Be "#50FA7B"
-            $res.IconPath | Should Be "code"
+            $res.TabName | Should Match "DEV:.*ViteApp"
+            $res.Color | Should Be "#61AFEF"
+            $res.IconPath | Should Be "terminal"
         }
 
         It "Classifies generic shell session with azure sky color and terminal icon" {
@@ -501,15 +501,10 @@ Describe "SmartPSTabs Test Suite" {
             $fileInfo.Length | Should BeGreaterThan 10000
         }
 
-        It "7-color semantic palette covers all domain activities" {
+        It "2-color semantic palette covers AGY and DEV classes" {
             $palette = @{
-                "AI Agent / agy"       = "#BD93F9" # Cosmic Violet
-                "Git / Repo"            = "#F05032" # Git Ember
-                "Python / Data"         = "#F1FA8C" # Solar Gold
-                "Node / Web / Server"   = "#50FA7B" # Mint Runtime
-                "Dev / Build"           = "#61AFEF" # Azure Sky
-                "Scratch / Temp / Idle" = "#64748B" # Ghost Slate
-                "Error / Alert"         = "#FF5555" # Crimson Alert
+                "AI Agent / agy" = "#BD93F9" # Cosmic Violet
+                "Dev / Terminal" = "#61AFEF" # Azure Sky
             }
             foreach ($k in $palette.Keys) {
                 $palette[$k] | Should Match "^#[0-9A-Fa-f]{6}$"

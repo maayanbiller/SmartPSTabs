@@ -73,26 +73,24 @@ Bilingual & International Context Guidelines:
 - Never output question marks '???' or mangle non-ASCII characters.
 - If the directory is a generic workspace (e.g., 'GeneralWorkspace', 'temp', 'Sandbox', 'Desktop', user home), NEVER just echo the folder name as the context — infer the actual task/purpose from Recent Command History and Last Executed Command (e.g., 'DEV: Docker Triage', 'PY: Data Cleanup'). Only fall back to the folder name if there is no command history yet.
 
-CRITICAL AGY RULE (TOP PRIORITY):
-- If this is an Antigravity / AI Agent session, the domain tag MUST ALWAYS BE 'AGY' (e.g. 'AGY: $FolderName', 'AGY: SmartTabs').
-- NEVER use 'BOX', 'DEV', 'GIT', 'PY', 'NODE', or any other tag for an AGY tab, even if the directory is named 'temp', 'scratch', or 'sandbox'.
-- The color MUST strictly be '#BD93F9' (Cosmic Violet).
-- The icon_path MUST strictly be 'antigravity'.
-- Conversely, if "Is Antigravity / AI Agent Session" is "No", do NOT use the 'AGY' tag or Cosmic Violet (#BD93F9) even if 'agy' appears in Recent Command History (that session has already exited).
+CRITICAL TAXONOMY RULE (STRICT 2-CLASS SYSTEM):
+SmartPSTabs uses ONLY two tab classes: AGY and DEV.
+- If "Is Antigravity / AI Agent Session" is "YES":
+  - Domain tag MUST be 'AGY' (e.g. 'AGY: SmartTabs').
+  - Color MUST be '#BD93F9' (Cosmic Violet).
+  - icon_path MUST be 'antigravity'.
+- If "Is Antigravity / AI Agent Session" is "No":
+  - Domain tag MUST ALWAYS be 'DEV' (e.g. 'DEV: VST-Synth-V1', 'DEV: Docker Triage', 'DEV: DataModel').
+  - NEVER use 'AGY', 'GIT', 'PY', 'NODE', 'BOX', 'ALERT', or any other prefix/color — even if inside a Git repo, Python/Node project, or Sandbox folder, or if 'agy' appears in Recent Command History.
+  - Color MUST be '#61AFEF' (Azure Sky).
+  - icon_path MUST be 'terminal'.
 
 Output Requirements:
 You must respond with ONLY a single valid JSON object containing EXACTLY these 3 keys:
 {
-  "tab_name": "A short, crisp title (max 20 chars) formatted strictly as '[DOMAIN_TAG]: [Context]' (e.g. 'AGY: SmartTabs', 'GIT: Main', 'PY: Torch', 'NODE: Server', 'DEV: App', 'BOX: Scratch'). CRITICAL: Do NOT use any UTF-8 emojis or unicode icons in tab_name.",
-  "color": "A hex color code strictly from this 7-color semantic palette:
-    - AI Agent / agy: '#BD93F9' (Cosmic Violet)
-    - Git / repo: '#F05032' (Git Ember)
-    - Python / data: '#F1FA8C' (Solar Gold)
-    - Node / web / dev server: '#50FA7B' (Mint Runtime)
-    - Dev / build / powershell: '#61AFEF' (Azure Sky)
-    - Scratch / temp / idle: '#64748B' (Ghost Slate)
-    - Error / alert: '#FF5555' (Crimson Alert)",
-  "icon_path": "One of: 'antigravity', 'git', 'python', 'code', 'terminal', 'agent'."
+  "tab_name": "A short, crisp title (max 23 chars total) formatted strictly as 'AGY: <Context>' or 'DEV: <Context>'. CRITICAL: Do NOT use any UTF-8 emojis or unicode icons in tab_name.",
+  "color": "'#BD93F9' for AGY or '#61AFEF' for DEV.",
+  "icon_path": "'antigravity' for AGY or 'terminal' for DEV."
 }
 "@
 
@@ -208,15 +206,22 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                     $result.IconPath = [string]$parsed.icon_path.Trim()
                 }
 
-                # Enforce AGY Priority Guard on AI output
+                # Enforce strict 2-class taxonomy on AI output: AGY vs DEV
+                $strippedName = $result.TabName -replace '^[A-Z0-9_-]+:\s*', ''
+                if ([string]::IsNullOrWhiteSpace($strippedName)) { $strippedName = $FolderName }
                 if ($IsAgentSession -or ($env:SMARTPSTABS_IS_AGY -eq "1")) {
-                    if ($result.TabName -notmatch '^AGY:') {
-                        $stripped = $result.TabName -replace '^[A-Z0-9_-]+:\s*', ''
-                        if ([string]::IsNullOrWhiteSpace($stripped)) { $stripped = $FolderName }
-                        $result.TabName = "AGY: $stripped"
-                    }
+                    $result.TabName = "AGY: $strippedName"
                     $result.Color = "#BD93F9" # Cosmic Violet
                     $result.IconPath = "antigravity"
+                } else {
+                    $result.TabName = "DEV: $strippedName"
+                    $result.Color = "#61AFEF" # Azure Sky
+                    $result.IconPath = "terminal"
+                }
+                if ($result.TabName.Length -gt 23) {
+                    $cut = $result.TabName.LastIndexOf(' ', 23)
+                    $result.TabName = if ($cut -gt 5) { $result.TabName.Substring(0, $cut).Trim() } else { $result.TabName.Substring(0, 23).Trim() }
+                    $result.TabName = $result.TabName.TrimEnd(':', ',', '-', '&', '.', '/', ' ')
                 }
 
                 $result.Success = $true
@@ -249,77 +254,25 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                 $cleanFolder = "Workspace"
             }
 
-            # Combined context for heuristic matching
-            $allContext = "$LastCommand `n $RecentCommands `n $Path"
-
-            # 2. Antigravity / AI Agent session detection (Top Priority, never inferred from exited command history)
+            # 2. Strict 2-class classification: AGY (Cosmic Violet) vs DEV (Azure Sky)
             $isAgent = $IsAgentSession -or
                        ($env:SMARTPSTABS_IS_AGY -eq "1") -or
                        ($Path -match '(?i)[\\/](\.gemini|\.antigravity|antigravity-cli|brain)[\\/]?')
 
-            # 3. Git repository & branch detection
-            $branchName = ""
-            if ($GitInfo -match 'branch:\s*([^\r\n]+)') {
-                $branchName = $matches[1].Trim()
+            $body = $cleanFolder
+            if ($body.Length -gt 18) {
+                $cut = $body.LastIndexOf(' ', 18)
+                $body = if ($cut -gt 0) { $body.Substring(0, $cut).Trim() } else { $body.Substring(0, 18).Trim() }
+                $body = $body.TrimEnd(':', ',', '-', '&', '.', '/', ' ')
             }
+            if ([string]::IsNullOrWhiteSpace($body)) { $body = "Workspace" }
 
-            # 5. Python / Virtual Environment / Data Science detection
-            $isPython = ($allContext -match '\b(python|pytest|pip|conda|poetry|uv|venv|jupyter|ipython|pandas|torch|scipy|numpy)\b')
-            if (-not $isPython -and (Test-Path -LiteralPath $Path)) {
-                try {
-                    $hasPy = [bool](Get-ChildItem -LiteralPath $Path -ErrorAction SilentlyContinue |
-                        Where-Object { $_.Name -match '(?i)^(pyproject\.toml|requirements\.txt|Pipfile|environment\.ya?ml|setup\.py|\.venv|venv)$' } |
-                        Select-Object -First 1)
-                    if ($hasPy) { $isPython = $true }
-                } catch { }
-            }
-
-            # 6. Node / React / Web / Frontend detection
-            $isNode = ($allContext -match '\b(npm|npx|node|yarn|pnpm|bun|vite|next|react|webpack|tailwind|eslint)\b')
-            $nodeName = ""
-            if (Test-Path -LiteralPath $Path) {
-                $pkgPath = Join-Path $Path "package.json"
-                if (Test-Path -LiteralPath $pkgPath) {
-                    $isNode = $true
-                    try {
-                        $pkgRaw = [System.IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8)
-                        $pkgJson = $pkgRaw | ConvertFrom-Json
-                        if ($pkgJson.name) { $nodeName = [string]$pkgJson.name }
-                    } catch { }
-                } elseif (-not $isNode) {
-                    try {
-                        $hasNode = [bool](Get-ChildItem -LiteralPath $Path -ErrorAction SilentlyContinue |
-                            Where-Object { $_.Name -match '(?i)^(node_modules|tsconfig\.json|vite\.config|next\.config)$' } |
-                            Select-Object -First 1)
-                        if ($hasNode) { $isNode = $true }
-                    } catch { }
-                }
-            }
-
-            # Apply priority fallback heuristic classification with clean non-UTF titles
             if ($isAgent) {
-                $result.TabName = "AGY: $cleanFolder"
+                $result.TabName = "AGY: $body"
                 $result.Color = "#BD93F9" # Cosmic Violet
                 $result.IconPath = "antigravity"
-            } elseif ($branchName) {
-                $result.TabName = "GIT: $cleanFolder ($branchName)"
-                $result.Color = "#F05032" # Flame Orange
-                $result.IconPath = "git"
-            } elseif ($isPython) {
-                $result.TabName = "PY: $cleanFolder"
-                $result.Color = "#F1FA8C" # Solar Yellow
-                $result.IconPath = "python"
-            } elseif ($isNode) {
-                $nodeLabel = if ($nodeName) { $nodeName } else { $cleanFolder }
-                $result.TabName = "NODE: $nodeLabel"
-                $result.Color = "#50FA7B" # Emerald Green
-                $result.IconPath = "code"
-            } elseif ($cleanFolder -match '(?i)(temp|scratch|sandbox|box|test)') {
-                $result.TabName = "BOX: $cleanFolder"
-                $result.Color = "#64748B" # Ghost Slate
-                $result.IconPath = "terminal"
             } else {
-                $result.TabName = "DEV: $cleanFolder"
+                $result.TabName = "DEV: $body"
                 $result.Color = "#61AFEF" # Azure Sky
                 $result.IconPath = "terminal"
             }

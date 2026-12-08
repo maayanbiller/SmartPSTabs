@@ -8,37 +8,30 @@ It executes asynchronously using **PowerShell background Runspaces**, guaranteei
 
 ---
 
-## 🎨 The 8-Color Semantic Taxonomy & Design Concept
+## 🎨 The 2-Class Semantic Taxonomy & Design Concept
 
-Every tab color has a deliberate cognitive purpose, allowing you to instantly identify workspace context across multiple open tabs at a single glance:
+Every tab belongs to one of two clean, high-contrast classes so you can instantly tell agent sessions apart from regular terminal tabs:
 
-| Color | Hex | Name | Semantic Purpose & Activity |
+| Color | Hex | Name | Class & Purpose |
 | :---: | :---: | :--- | :--- |
-| 🟣 | `#BD93F9` | **Cosmic Violet** | **AI Agent / Antigravity (`agy`)** — Signifies autonomous agent tasks, deep LLM reasoning, and interactive prompt sessions. |
-| 🟠 | `#F05032` | **Git Ember** | **Git / Version Control** — Indicates repository operations, active branches, commits, rebases, and PR reviews. |
-| 🟡 | `#F1FA8C` | **Solar Gold** | **Python / Data Science** — High-contrast warmth for PyTorch, NumPy, Jupyter, and Python environments. |
-| 🟢 | `#50FA7B` | **Mint Runtime** | **Dev Servers / Live Watchers** — Represents active runtimes, Vite, Next.js, Node.js, and background servers. |
-| 🔷 | `#61AFEF` | **Azure Sky** | **Dev / Build / PowerShell** — Clean, focused default workspace for compiling, testing, and general shell work. |
-| 🔘 | `#64748B` | **Ghost Slate** | **Sandboxes / Temp / Scratchpads** — Subdued neutral tone for temporary directories and scratch work so they don't distract. |
-| 🔴 | `#FF5555` | **Crimson Alert** | **Errors / Exit Failures** — Immediate visual alert when a build fails or an abnormal exit code is detected. |
+| 🟣 | `#BD93F9` | **Cosmic Violet** | **`AGY` (Antigravity Agent)** — Active `agy` sessions with dynamic live status indicators and condensed conversation purpose titles. |
+| 🔷 | `#61AFEF` | **Azure Sky** | **`DEV` (Terminal / Workspace)** — All regular PowerShell and terminal tabs across any project or directory. |
 
 ---
 
-## 🏷️ The 3-Token Title Taxonomy
+## 🏷️ Title Taxonomy
 
-Tab titles adhere to a compact 3-token taxonomy (maximum 18–20 characters) rendered crisply by Windows Terminal's DirectWrite engine:
+Tab titles are capped at **23 characters** so they always stay crisp and readable in Windows Terminal:
 
-```
-[Glyph] [DOMAIN_TAG]: [ContextLeaf] [(Status)]
+```text
+[CLASS]: [Concise Context]
 ```
 
 ### Examples:
-- 🤖 `AGY: SmartTabs` (Cosmic Violet)
-- 🌿 `GIT: SmartPSTabs (main)` (Git Ember)
-- 🐍 `PY: DataModel` (Solar Gold)
-- 📦 `NODE: WebApp (3000)` (Mint Runtime)
-- ⚡ `DEV: BuildEngine` (Azure Sky)
-- 📂 `BOX: Scratchpad` (Ghost Slate)
+- `AGY: SmartPSTabs` (Cosmic Violet `#BD93F9`)
+- `AGY: ESP32 Pool` (Cosmic Violet `#BD93F9`)
+- `DEV: VST-Synth-V1` (Azure Sky `#61AFEF`)
+- `DEV: DataModel` (Azure Sky `#61AFEF`)
 
 ---
 
