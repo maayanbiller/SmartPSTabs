@@ -28,6 +28,43 @@ function agy {
     if (-not $folder) { $folder = $loc }
 
     $agyTitle = "AGY: $folder"
+
+    # Resolve conversation title from annotations\<id>.pbtxt immediately when resuming (--conversation / -c)
+    if ($Arguments -and $Arguments.Count -gt 0) {
+        $resumeId = ""
+        for ($i = 0; $i -lt $Arguments.Count; $i++) {
+            $arg = [string]$Arguments[$i]
+            if (($arg -eq "--conversation" -or $arg -eq "-c") -and ($i + 1 -lt $Arguments.Count)) {
+                $resumeId = [string]$Arguments[$i + 1]
+                break
+            } elseif ($arg -match '^(?:--conversation|-c)=(.+)$') {
+                $resumeId = $matches[1]
+                break
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($resumeId)) {
+            $safeId = Split-Path ($resumeId.Trim()) -Leaf
+            $annotFile = Join-Path $env:USERPROFILE ".gemini\antigravity-cli\annotations\$safeId.pbtxt"
+            if (Test-Path -LiteralPath $annotFile) {
+                try {
+                    $annotRaw = [System.IO.File]::ReadAllText($annotFile, [System.Text.Encoding]::UTF8)
+                    $m = [regex]::Match($annotRaw, 'title\s*:\s*"((?:\\.|[^"\\])*)"')
+                    if ($m.Success) {
+                        $rawTitle = [regex]::Unescape($m.Groups[1].Value) -replace '[\x00-\x1F\x7F]', ' '
+                        $rawTitle = ($rawTitle -replace '\s+', ' ').Trim() -replace '^(?i)AGY:\s*', ''
+                        if ($rawTitle.Length -gt 32) {
+                            $cut = $rawTitle.LastIndexOf(' ', 32)
+                            $rawTitle = if ($cut -gt 0) { $rawTitle.Substring(0, $cut).Trim() } else { $rawTitle.Substring(0, 32).Trim() }
+                        }
+                        if (-not [string]::IsNullOrWhiteSpace($rawTitle)) {
+                            $agyTitle = "AGY: $rawTitle"
+                        }
+                    }
+                } catch { }
+            }
+        }
+    }
+
     $agyColor = "#BD93F9" # Cosmic Violet
     $agyIcon  = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity"
 

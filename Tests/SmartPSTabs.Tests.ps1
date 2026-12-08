@@ -641,6 +641,68 @@ Describe "SmartPSTabs Test Suite" {
             $out2 | Should Be "{}"
         }
 
+        It "smart-tab-state.exe resolves annotation pbtxt title for GeneralWorkspace and completes busy in under 500ms" {
+            $binPath = "C:\Users\maaya\.smartpstabs\bin\smart-tab-state.exe"
+            $testGuid = "test-smartpstabs-" + [Guid]::NewGuid().ToString()
+            $annotDir = Join-Path $env:USERPROFILE ".gemini\antigravity-cli\annotations"
+            if (-not (Test-Path -LiteralPath $annotDir)) {
+                New-Item -ItemType Directory -Path $annotDir -Force | Out-Null
+            }
+            $annotPath = Join-Path $annotDir "$testGuid.pbtxt"
+
+            try {
+                [System.IO.File]::WriteAllText($annotPath, 'title:"ESP32 Pool Weatherproof Enclosure Design"', [System.Text.UTF8Encoding]::new($false))
+
+                $payloadJson = (@{
+                    conversationId = $testGuid
+                    cwd            = "C:\Users\maaya\GeneralWorkspace"
+                    fullyIdle      = $true
+                } | ConvertTo-Json -Compress)
+
+                $psiStop = New-Object System.Diagnostics.ProcessStartInfo
+                $psiStop.FileName = $binPath
+                $psiStop.Arguments = "stop"
+                $psiStop.UseShellExecute = $false
+                $psiStop.RedirectStandardInput = $true
+                $psiStop.RedirectStandardOutput = $true
+                $psiStop.CreateNoWindow = $true
+                $swStop = [System.Diagnostics.Stopwatch]::StartNew()
+                $pStop = [System.Diagnostics.Process]::Start($psiStop)
+                $pStop.StandardInput.Write($payloadJson)
+                $pStop.StandardInput.Close()
+                $outStop = $pStop.StandardOutput.ReadToEnd().Trim()
+                $pStop.WaitForExit()
+                $swStop.Stop()
+
+                $pStop.ExitCode | Should Be 0
+                $outStop | Should Be "{}"
+                $swStop.ElapsedMilliseconds | Should BeLessThan 500
+
+                $psiBusy = New-Object System.Diagnostics.ProcessStartInfo
+                $psiBusy.FileName = $binPath
+                $psiBusy.Arguments = "busy"
+                $psiBusy.UseShellExecute = $false
+                $psiBusy.RedirectStandardInput = $true
+                $psiBusy.RedirectStandardOutput = $true
+                $psiBusy.CreateNoWindow = $true
+                $swBusy = [System.Diagnostics.Stopwatch]::StartNew()
+                $pBusy = [System.Diagnostics.Process]::Start($psiBusy)
+                $pBusy.StandardInput.Write($payloadJson)
+                $pBusy.StandardInput.Close()
+                $outBusy = $pBusy.StandardOutput.ReadToEnd().Trim()
+                $pBusy.WaitForExit()
+                $swBusy.Stop()
+
+                $pBusy.ExitCode | Should Be 0
+                $outBusy | Should Be "{}"
+                $swBusy.ElapsedMilliseconds | Should BeLessThan 500
+            } finally {
+                if (Test-Path -LiteralPath $annotPath) {
+                    Remove-Item -LiteralPath $annotPath -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+
         It "Antigravity plugin and lifecycle hooks are properly configured without UTF-8 BOM" {
             $pluginDir = "C:\Users\maaya\.gemini\config\plugins\smartpstabs-plugin"
             (Test-Path "$pluginDir\plugin.json") | Should Be $true

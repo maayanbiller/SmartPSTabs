@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,6 +15,7 @@ namespace SmartPSTabs {
     public class TabStateHelper {
         private const string BASE_KEEPER_MUTEX = "Local\\SmartPSTabs_Keeper_";
         private const string BASE_CLEAR_EVENT  = "Local\\SmartPSTabs_Clear_";
+        private const string BASE_WAKE_EVENT   = "Local\\SmartPSTabs_Wake_";
         private const int STARTF_USESTDHANDLES = 0x00000100;
         private const int CTRL_C_EVENT         = 0;
         private const int CTRL_BREAK_EVENT     = 1;
@@ -192,6 +194,15 @@ namespace SmartPSTabs {
             return null;
         }
 
+        private static Dictionary<string, object> GetDict(Dictionary<string, object> dict, string key) {
+            if (dict == null) return null;
+            object val;
+            if (dict.TryGetValue(key, out val)) {
+                return val as Dictionary<string, object>;
+            }
+            return null;
+        }
+
         private static bool? GetBool(Dictionary<string, object> dict, string key) {
             if (dict == null) return null;
             object val;
@@ -254,7 +265,170 @@ namespace SmartPSTabs {
             return folder;
         }
 
-        private static string GetWorkspaceTitle(Dictionary<string, object> payload) {
+        private static string GetAnnotationPath(string convId) {
+            if (string.IsNullOrWhiteSpace(convId)) return null;
+            string safeId = Path.GetFileName(convId.Trim());
+            if (string.IsNullOrEmpty(safeId)) return null;
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return Path.Combine(userProfile, @".gemini\antigravity-cli\annotations", safeId + ".pbtxt");
+        }
+
+        private static string UnescapePbtxtString(string raw) {
+            if (string.IsNullOrEmpty(raw)) return "";
+            using (MemoryStream ms = new MemoryStream()) {
+                int i = 0;
+                while (i < raw.Length) {
+                    char ch = raw[i];
+                    if (ch == '\\' && i + 1 < raw.Length) {
+                        char next = raw[i + 1];
+                        if (next >= '0' && next <= '7') {
+                            int len = 1;
+                            while (len < 3 && i + 1 + len < raw.Length &&
+                                   raw[i + 1 + len] >= '0' && raw[i + 1 + len] <= '7') {
+                                len++;
+                            }
+                            try {
+                                byte b = Convert.ToByte(raw.Substring(i + 1, len), 8);
+                                ms.WriteByte(b);
+                            } catch { }
+                            i += 1 + len;
+                            continue;
+                        }
+
+                        byte escapedByte = 0;
+                        bool singleByte = true;
+                        switch (next) {
+                            case '"':  escapedByte = (byte)'"'; break;
+                            case '\'': escapedByte = (byte)'\''; break;
+                            case '\\': escapedByte = (byte)'\\'; break;
+                            case 'n':  escapedByte = (byte)'\n'; break;
+                            case 'r':  escapedByte = (byte)'\r'; break;
+                            case 't':  escapedByte = (byte)'\t'; break;
+                            case 'a':  escapedByte = (byte)'\a'; break;
+                            case 'b':  escapedByte = (byte)'\b'; break;
+                            case 'f':  escapedByte = (byte)'\f'; break;
+                            case 'v':  escapedByte = (byte)'\v'; break;
+                            default:
+                                singleByte = false;
+                                byte[] fallback = Encoding.UTF8.GetBytes(new char[] { next });
+                                ms.Write(fallback, 0, fallback.Length);
+                                break;
+                        }
+                        if (singleByte) ms.WriteByte(escapedByte);
+                        i += 2;
+                        continue;
+                    }
+
+                    byte[] utf8 = Encoding.UTF8.GetBytes(new char[] { ch });
+                    ms.Write(utf8, 0, utf8.Length);
+                    i++;
+                }
+                return Encoding.UTF8.GetString(ms.ToArray());
+            }
+        }
+
+        private static string ReadAnnotationTitle(string convId) {
+            try {
+                string path = GetAnnotationPath(convId);
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "";
+                string content;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8)) {
+                    content = sr.ReadToEnd();
+                }
+                Match m = Regex.Match(content, "title\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+                if (m.Success) {
+                    return UnescapePbtxtString(m.Groups[1].Value).Trim();
+                }
+            } catch { }
+            return "";
+        }
+
+        private static string QueryConversationTitle(string convId) {
+            if (string.IsNullOrWhiteSpace(convId)) return "";
+            try {
+                string lsAddr = Environment.GetEnvironmentVariable("ANTIGRAVITY_LS_ADDRESS");
+                string csrf   = Environment.GetEnvironmentVariable("ANTIGRAVITY_CSRF_TOKEN");
+                if (string.IsNullOrWhiteSpace(lsAddr) || string.IsNullOrWhiteSpace(csrf)) return "";
+
+                string url = "http://" + lsAddr.Trim() + "/product.v1.ConversationService/GetConversation";
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.Proxy = null;
+                req.Timeout = 500;
+                req.ReadWriteTimeout = 500;
+                req.ContentType = "application/json";
+                req.Headers["Connect-Protocol-Version"] = "1";
+                req.Headers["x-antigravity-csrf-token"] = csrf.Trim();
+
+                string body = new JavaScriptSerializer().Serialize(new { conversationId = convId.Trim() });
+                byte[] bytes = Encoding.UTF8.GetBytes(body);
+                req.ContentLength = bytes.Length;
+                using (Stream reqStream = req.GetRequestStream()) {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (Stream respStream = resp.GetResponseStream())
+                using (StreamReader sr = new StreamReader(respStream, Encoding.UTF8)) {
+                    string respJson = sr.ReadToEnd();
+                    Dictionary<string, object> root = ParseJson(respJson);
+                    Dictionary<string, object> conv = GetDict(root, "conversation") ?? root;
+                    string title = GetString(GetDict(conv, "annotations"), "title");
+                    if (!string.IsNullOrWhiteSpace(title)) return title;
+                    string summary = GetString(GetDict(conv, "state"), "summary");
+                    if (!string.IsNullOrWhiteSpace(summary)) return summary;
+                }
+            } catch { }
+            return "";
+        }
+
+        private static string FormatAgyTitle(string rawTitle) {
+            string clean = SanitizeVtParam(rawTitle);
+            clean = Regex.Replace(clean, @"\s+", " ").Trim();
+            clean = Regex.Replace(clean, @"^(?i)AGY:\s*", "").Trim();
+
+            if (clean.Length > 32) {
+                int lastSpace = clean.LastIndexOf(' ', 32);
+                if (lastSpace > 0) {
+                    clean = clean.Substring(0, lastSpace).Trim();
+                } else {
+                    clean = clean.Substring(0, 32).Trim();
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(clean)) clean = "Workspace";
+            return "AGY: " + clean;
+        }
+
+        private static bool IsGenericWorkspaceName(string leaf) {
+            if (string.IsNullOrWhiteSpace(leaf)) return true;
+            if (Regex.IsMatch(leaf, @"^(?i)(GeneralWorkspace|temp|tmp|scratch|sandbox|workspace|home|desktop|documents)$")) {
+                return true;
+            }
+            try {
+                string user = Environment.UserName;
+                if (!string.IsNullOrEmpty(user) && string.Equals(leaf, user, StringComparison.OrdinalIgnoreCase)) {
+                    return true;
+                }
+            } catch { }
+            return false;
+        }
+
+        private static string ResolveAgyTitle(string convId, Dictionary<string, object> payload) {
+            // Priority 1: Local annotation file
+            string annotTitle = ReadAnnotationTitle(convId);
+            if (!string.IsNullOrWhiteSpace(annotTitle)) {
+                return FormatAgyTitle(annotTitle);
+            }
+
+            // Priority 2: ConversationService HTTP fallback
+            string apiTitle = QueryConversationTitle(convId);
+            if (!string.IsNullOrWhiteSpace(apiTitle)) {
+                return FormatAgyTitle(apiTitle);
+            }
+
+            // Priority 3: Generic workspace -> derive from lastUserInput
             string cwd = GetString(payload, "cwd");
             if (string.IsNullOrEmpty(cwd) && payload != null) {
                 object wpObj;
@@ -278,7 +452,20 @@ namespace SmartPSTabs {
                 if (string.IsNullOrWhiteSpace(leaf)) leaf = trimmed;
             }
             leaf = TranslateHebrewFolder(leaf);
-            return "AGY: " + SanitizeVtParam(leaf);
+
+            if (IsGenericWorkspaceName(leaf)) {
+                string lastInput = GetString(payload, "lastUserInput") ?? GetString(payload, "last_user_input");
+                if (!string.IsNullOrWhiteSpace(lastInput)) {
+                    string snippet = Regex.Replace(lastInput.Trim(), @"^(?:/[a-zA-Z0-9_-]+\s+)+", "");
+                    snippet = SanitizeVtParam(snippet);
+                    if (!string.IsNullOrWhiteSpace(snippet)) {
+                        return FormatAgyTitle(snippet);
+                    }
+                }
+            }
+
+            // Priority 4: Folder leaf fallback
+            return FormatAgyTitle(leaf);
         }
 
         private static string GetStateFilePath(int pid) {
@@ -357,11 +544,12 @@ namespace SmartPSTabs {
         private static bool SpawnKeeperDetached(string exePath, int agyPid) {
             if (agyPid <= 0) return false;
 
-            // Fast in-process check: if keeper mutex already exists, no need to spawn another process
+            // Fast in-process check: if keeper mutex already exists, wake existing keeper and return
             try {
                 Mutex existing;
                 if (Mutex.TryOpenExisting(BASE_KEEPER_MUTEX + agyPid, out existing)) {
                     existing.Dispose();
+                    SignalWakeEvent(agyPid);
                     return true;
                 }
             } catch { }
@@ -413,8 +601,10 @@ namespace SmartPSTabs {
                 }
 
                 EventWaitHandle clearEvent = null;
+                EventWaitHandle wakeEvent  = null;
                 try {
                     clearEvent = new EventWaitHandle(false, EventResetMode.ManualReset, BASE_CLEAR_EVENT + pid);
+                    wakeEvent  = new EventWaitHandle(false, EventResetMode.AutoReset, BASE_WAKE_EVENT + pid);
                 } catch { }
 
                 // Defer Ctrl+C reaction slightly (~200ms) so exiting agy won't flash a still circle after exit
@@ -422,6 +612,9 @@ namespace SmartPSTabs {
                     if (ctrlType == CTRL_C_EVENT || ctrlType == CTRL_BREAK_EVENT) {
                         Interlocked.Exchange(ref _ctrlCTicksUtc, DateTime.UtcNow.Ticks);
                         _ctrlCPending = true;
+                        if (wakeEvent != null) {
+                            try { wakeEvent.Set(); } catch { }
+                        }
                         return true;
                     }
                     return false;
@@ -433,11 +626,18 @@ namespace SmartPSTabs {
                 string currentConvId = "";
                 string currentTitle = "";
                 DateTime lastStateWriteUtc = DateTime.MinValue;
+                DateTime lastAnnotWriteUtc = DateTime.MinValue;
+                string trackedConvId = "";
 
                 try {
                     if (File.Exists(stateFilePath)) {
                         lastStateWriteUtc = File.GetLastWriteTimeUtc(stateFilePath);
                         ReadStateFile(stateFilePath, ref currentState, ref currentConvId, ref currentTitle);
+                        trackedConvId = currentConvId;
+                        string initAnnotPath = GetAnnotationPath(trackedConvId);
+                        if (!string.IsNullOrEmpty(initAnnotPath) && File.Exists(initAnnotPath)) {
+                            lastAnnotWriteUtc = File.GetLastWriteTimeUtc(initAnnotPath);
+                        }
                     }
                 } catch { }
 
@@ -487,18 +687,46 @@ namespace SmartPSTabs {
                             }
                         }
 
-                        // 2. Reload state file if modified by PreInvocation / Stop / SessionStart hooks
+                        // 2. Reload state file if modified by SessionStart / PreInvocation / Stop hooks
                         try {
                             if (File.Exists(stateFilePath)) {
                                 DateTime wt = File.GetLastWriteTimeUtc(stateFilePath);
                                 if (wt > lastStateWriteUtc) {
                                     lastStateWriteUtc = wt;
                                     ReadStateFile(stateFilePath, ref currentState, ref currentConvId, ref currentTitle);
+                                    if (!string.Equals(currentConvId, trackedConvId, StringComparison.OrdinalIgnoreCase)) {
+                                        trackedConvId = currentConvId;
+                                        lastAnnotWriteUtc = DateTime.MinValue;
+                                    }
                                 }
                             }
                         } catch { }
 
-                        // 3. Lazy-open log file if it wasn't ready at session start
+                        // 3. Watch annotations\<convId>.pbtxt for live renames (e.g. SessionNamer / /rename)
+                        if (!string.IsNullOrWhiteSpace(currentConvId)) {
+                            try {
+                                string annotPath = GetAnnotationPath(currentConvId);
+                                if (!string.IsNullOrEmpty(annotPath) && File.Exists(annotPath)) {
+                                    DateTime annotWt = File.GetLastWriteTimeUtc(annotPath);
+                                    if (annotWt > lastAnnotWriteUtc) {
+                                        lastAnnotWriteUtc = annotWt;
+                                        string newAnnotTitle = ReadAnnotationTitle(currentConvId);
+                                        if (!string.IsNullOrWhiteSpace(newAnnotTitle)) {
+                                            string formatted = FormatAgyTitle(newAnnotTitle);
+                                            if (!string.Equals(formatted, currentTitle, StringComparison.Ordinal)) {
+                                                currentTitle = formatted;
+                                                WriteStateFile(pid, currentState, currentConvId, currentTitle);
+                                                try { lastStateWriteUtc = File.GetLastWriteTimeUtc(stateFilePath); } catch { }
+                                                WriteVt(BuildAgyVt(currentState, currentTitle));
+                                                lastAssertUtc = DateTime.UtcNow;
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch { }
+                        }
+
+                        // 4. Lazy-open log file if it wasn't ready at session start
                         if (logSr == null) {
                             logPath = FindLogForPid(pid);
                             if (!string.IsNullOrEmpty(logPath) && File.Exists(logPath)) {
@@ -513,7 +741,7 @@ namespace SmartPSTabs {
                             }
                         }
 
-                        // 4. Tail log strictly for root cancellation events ONLY while busy
+                        // 5. Tail log strictly for root cancellation events ONLY while busy
                         if (logSr != null) {
                             string line;
                             while ((line = logSr.ReadLine()) != null) {
@@ -531,8 +759,9 @@ namespace SmartPSTabs {
                             }
                         }
 
-                        // 5. Periodic keepalive every 2s to guarantee tab color, title, and circle never vanish
-                        if ((DateTime.UtcNow - lastAssertUtc).TotalMilliseconds >= 2000) {
+                        // 6. Adaptive keepalive: 5s while busy, 15s while still/idle
+                        int assertIntervalMs = (currentState == "busy") ? 5000 : 15000;
+                        if ((DateTime.UtcNow - lastAssertUtc).TotalMilliseconds >= assertIntervalMs) {
                             try {
                                 if (agyProc.HasExited) break;
                             } catch {
@@ -547,12 +776,19 @@ namespace SmartPSTabs {
                             lastAssertUtc = DateTime.UtcNow;
                         }
 
-                        Thread.Sleep(50);
+                        // 7. Adaptive sleep: 50ms while busy/Ctrl+C pending, 500ms while idle (wakes immediately on wakeEvent)
+                        int sleepMs = (currentState == "busy" || _ctrlCPending) ? 50 : 500;
+                        if (wakeEvent != null && clearEvent != null) {
+                            WaitHandle.WaitAny(new WaitHandle[] { clearEvent, wakeEvent }, sleepMs);
+                        } else {
+                            Thread.Sleep(sleepMs);
+                        }
                     }
                 } finally {
                     if (logSr != null) logSr.Dispose();
                     if (logFs != null) logFs.Dispose();
                     if (clearEvent != null) clearEvent.Dispose();
+                    if (wakeEvent != null) wakeEvent.Dispose();
                 }
             } finally {
                 DeleteStateFile(pid);
@@ -579,6 +815,15 @@ namespace SmartPSTabs {
             try {
                 using (EventWaitHandle clearEvent = new EventWaitHandle(false, EventResetMode.ManualReset, BASE_CLEAR_EVENT + agyPid)) {
                     clearEvent.Set();
+                }
+            } catch { }
+        }
+
+        private static void SignalWakeEvent(int agyPid) {
+            if (agyPid <= 0) return;
+            try {
+                using (EventWaitHandle wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, BASE_WAKE_EVENT + agyPid)) {
+                    wakeEvent.Set();
                 }
             } catch { }
         }
@@ -633,7 +878,7 @@ namespace SmartPSTabs {
 
             Dictionary<string, object> payload = ParseJson(stdinJson);
             string convId = GetString(payload, "conversationId") ?? GetString(payload, "conversation_id") ?? "";
-            string title = GetWorkspaceTitle(payload);
+            string title = ResolveAgyTitle(convId, payload);
             int agyPid = GetAgyPid();
 
             if (mode == "session") {

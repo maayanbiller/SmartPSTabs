@@ -71,6 +71,7 @@ Bilingual & International Context Guidelines:
 - If encountering standard localized folders like 'מסמכים', interpret them correctly as 'Documents' (e.g. 'BGU Documents', 'Personal Docs').
 - Generate clean, concise, professional English titles (or appropriate transliteration/context) reflecting the actual task or workspace.
 - Never output question marks '???' or mangle non-ASCII characters.
+- If the directory is a generic workspace (e.g., 'GeneralWorkspace', 'temp', 'Sandbox', 'Desktop', user home), NEVER just echo the folder name as the context — infer the actual task/purpose from Recent Command History and Last Executed Command (e.g., 'DEV: Docker Triage', 'PY: Data Cleanup'). Only fall back to the folder name if there is no command history yet.
 
 CRITICAL AGY RULE (TOP PRIORITY):
 - If this is an Antigravity / AI Agent session, the domain tag MUST ALWAYS BE 'AGY' (e.g. 'AGY: $FolderName', 'AGY: SmartTabs').
