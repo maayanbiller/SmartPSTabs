@@ -27,7 +27,35 @@ function agy {
     $folder = Split-Path $loc -Leaf
     if (-not $folder) { $folder = $loc }
 
-    $agyTitle = "AGY: $folder"
+    $condenseBody = {
+        param([string]$Text)
+        $clean = ($Text -replace '[\x00-\x1F\x7F]', ' ' -replace '\s+', ' ').Trim()
+        $clean = $clean -replace '^(?i)(?:AGY\s*CLI:\s*|AGY:\s*|Antigravity\s+CLI\s*:?\s*|Antigravity\s*:?\s*)', ''
+        $clean = $clean.Trim()
+        if ($clean.Length -gt 18) {
+            $colonIdx = $clean.IndexOf(':')
+            if ($colonIdx -gt 0) {
+                $left = $clean.Substring(0, $colonIdx).Trim()
+                if ($left.Length -ge 3 -and $left.Length -le 18) { $clean = $left }
+            }
+        }
+        if ($clean.Length -gt 18) {
+            $noVerb = ($clean -replace '^(?i)(?:Setting\s+up|Uninstalling|Implementing|Configuring|Installing|Implement|Configure|Creating|Building|Opening|Fixing|Create|Build|Fix)\b\s*', '').Trim()
+            if ($noVerb.Length -ge 3) { $clean = $noVerb }
+        }
+        if ($clean.Length -gt 18) {
+            $clean = ($clean.Replace(',', ' ') -replace '\s+', ' ').Trim()
+        }
+        if ($clean.Length -gt 18) {
+            $cut = $clean.LastIndexOf(' ', 18)
+            $clean = if ($cut -gt 0) { $clean.Substring(0, $cut).Trim() } else { $clean.Substring(0, 18).Trim() }
+            $clean = $clean.TrimEnd(':', ',', '-', '&', '.', '/', ' ')
+        }
+        if ([string]::IsNullOrWhiteSpace($clean)) { return "Workspace" }
+        return $clean
+    }
+
+    $agyTitle = "AGY: $(& $condenseBody $folder)"
 
     # Resolve conversation title from annotations\<id>.pbtxt immediately when resuming (--conversation / -c)
     if ($Arguments -and $Arguments.Count -gt 0) {
@@ -50,14 +78,10 @@ function agy {
                     $annotRaw = [System.IO.File]::ReadAllText($annotFile, [System.Text.Encoding]::UTF8)
                     $m = [regex]::Match($annotRaw, 'title\s*:\s*"((?:\\.|[^"\\])*)"')
                     if ($m.Success) {
-                        $rawTitle = [regex]::Unescape($m.Groups[1].Value) -replace '[\x00-\x1F\x7F]', ' '
-                        $rawTitle = ($rawTitle -replace '\s+', ' ').Trim() -replace '^(?i)AGY:\s*', ''
-                        if ($rawTitle.Length -gt 32) {
-                            $cut = $rawTitle.LastIndexOf(' ', 32)
-                            $rawTitle = if ($cut -gt 0) { $rawTitle.Substring(0, $cut).Trim() } else { $rawTitle.Substring(0, 32).Trim() }
-                        }
-                        if (-not [string]::IsNullOrWhiteSpace($rawTitle)) {
-                            $agyTitle = "AGY: $rawTitle"
+                        $rawTitle = [regex]::Unescape($m.Groups[1].Value)
+                        $condensed = & $condenseBody $rawTitle
+                        if (-not [string]::IsNullOrWhiteSpace($condensed)) {
+                            $agyTitle = "AGY: $condensed"
                         }
                     }
                 } catch { }

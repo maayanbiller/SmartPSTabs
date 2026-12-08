@@ -678,6 +678,23 @@ Describe "SmartPSTabs Test Suite" {
                 $outStop | Should Be "{}"
                 $swStop.ElapsedMilliseconds | Should BeLessThan 500
 
+                $null = [System.Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes($binPath))
+                $condensed = [SmartPSTabs.TabStateHelper]::FormatAgyTitle("ESP32 Pool Weatherproof Enclosure Design")
+                $condensed | Should Match "^AGY: ESP32"
+                ($condensed.Length -le 23) | Should Be $true
+
+                $samples = @(
+                    "SmartPSTabs: AI Windows Terminal Tab Customizer",
+                    "Uninstalling IntelliJ, CLion, and PyCharm",
+                    "Antigravity CLI Android Remote Control",
+                    "Opening Surge XT Standalone",
+                    "VeryLongSingleIdentifierWithoutSpacesAtAll12345"
+                )
+                foreach ($s in $samples) {
+                    $c = [SmartPSTabs.TabStateHelper]::FormatAgyTitle($s)
+                    ($c.Length -le 23) | Should Be $true
+                }
+
                 $psiBusy = New-Object System.Diagnostics.ProcessStartInfo
                 $psiBusy.FileName = $binPath
                 $psiBusy.Arguments = "busy"
@@ -701,6 +718,13 @@ Describe "SmartPSTabs Test Suite" {
                     Remove-Item -LiteralPath $annotPath -Force -ErrorAction SilentlyContinue
                 }
             }
+        }
+
+        It "Enforces <= 23 char readable tab width cap in agy.ps1 and AIProviders.ps1" {
+            $agyDef = (Get-Command agy).Definition
+            $agyDef | Should Match '18'
+            $aiDef = (Get-SmartPSTabsAIWorkerScript).ToString()
+            $aiDef | Should Match 'Length -gt 23'
         }
 
         It "Antigravity plugin and lifecycle hooks are properly configured without UTF-8 BOM" {

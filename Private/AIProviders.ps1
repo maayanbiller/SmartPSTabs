@@ -188,6 +188,12 @@ You must respond with ONLY a single valid JSON object containing EXACTLY these 3
                     if ([string]::IsNullOrWhiteSpace($cleanName)) {
                         $cleanName = "Workspace"
                     }
+                    # Enforce hard max tab width (23 chars) at a clean word boundary
+                    if ($cleanName.Length -gt 23) {
+                        $cut = $cleanName.LastIndexOf(' ', 23)
+                        $cleanName = if ($cut -gt 0) { $cleanName.Substring(0, $cut).Trim() } else { $cleanName.Substring(0, 23).Trim() }
+                        $cleanName = $cleanName.TrimEnd(':', ',', '-', '&', '.', '/', ' ')
+                    }
                     $result.TabName = $cleanName
                 }
                 if ($parsed.color) {

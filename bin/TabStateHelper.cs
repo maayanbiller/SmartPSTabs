@@ -383,18 +383,45 @@ namespace SmartPSTabs {
             return "";
         }
 
-        private static string FormatAgyTitle(string rawTitle) {
+        public static string FormatAgyTitle(string rawTitle) {
+            const int MAX_BODY = 18;
             string clean = SanitizeVtParam(rawTitle);
             clean = Regex.Replace(clean, @"\s+", " ").Trim();
-            clean = Regex.Replace(clean, @"^(?i)AGY:\s*", "").Trim();
+            clean = Regex.Replace(clean, @"^(?i)(?:AGY\s*CLI:\s*|AGY:\s*|Antigravity\s+CLI\s*:?\s*|Antigravity\s*:?\s*)", "").Trim();
 
-            if (clean.Length > 32) {
-                int lastSpace = clean.LastIndexOf(' ', 32);
+            if (clean.Length > MAX_BODY) {
+                int colonIdx = clean.IndexOf(':');
+                if (colonIdx > 0) {
+                    string left = clean.Substring(0, colonIdx).Trim();
+                    if (left.Length >= 3 && left.Length <= MAX_BODY) {
+                        clean = left;
+                    }
+                }
+            }
+
+            if (clean.Length > MAX_BODY) {
+                string strippedVerb = Regex.Replace(
+                    clean,
+                    @"^(?i)(?:Setting\s+up|Uninstalling|Implementing|Configuring|Installing|Implement|Configure|Creating|Building|Opening|Fixing|Create|Build|Fix)\b\s*",
+                    "").Trim();
+                if (strippedVerb.Length >= 3) {
+                    clean = strippedVerb;
+                }
+            }
+
+            if (clean.Length > MAX_BODY) {
+                clean = clean.Replace(',', ' ');
+                clean = Regex.Replace(clean, @"\s+", " ").Trim();
+            }
+
+            if (clean.Length > MAX_BODY) {
+                int lastSpace = clean.LastIndexOf(' ', MAX_BODY);
                 if (lastSpace > 0) {
                     clean = clean.Substring(0, lastSpace).Trim();
                 } else {
-                    clean = clean.Substring(0, 32).Trim();
+                    clean = clean.Substring(0, MAX_BODY).Trim();
                 }
+                clean = clean.TrimEnd(':', ',', '-', '&', '.', '/', ' ');
             }
 
             if (string.IsNullOrWhiteSpace(clean)) clean = "Workspace";
