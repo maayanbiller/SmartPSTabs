@@ -516,16 +516,14 @@ Describe "SmartPSTabs Test Suite" {
     # Context 9: Profile Isolation & Antigravity Profile Verification
     # =========================================================================
     Context "Profile Isolation & Antigravity Profile Verification" {
-        It "Windows Terminal settings.json registers the dedicated 'Antigravity' profile" {
+        It "Windows Terminal settings.json does NOT register a separate 'Antigravity' profile" {
             $settingsPath = Get-WindowsTerminalSettingsPath
             (Test-Path $settingsPath) | Should Be $true
             $rawJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.Encoding]::UTF8)
             $cleanJson = $rawJson -replace '(?m)^\s*//.*$', ''
             $settings = $cleanJson | ConvertFrom-Json
-            $agyProf = $settings.profiles.list | Where-Object { $_.name -eq "Antigravity" }
-            $agyProf | Should Not BeNullOrEmpty
-            $agyProf.tabColor | Should Be "#BD93F9"
-            (Test-Path -LiteralPath $agyProf.icon) | Should Be $true
+            $agyProf = $settings.profiles.list | Where-Object { $_.name -eq "Antigravity" -or $_.guid -eq "{a7b8c9d0-1234-4ef0-9abc-def012345678}" }
+            $agyProf | Should BeNullOrEmpty
         }
 
         It "Windows PowerShell profile does NOT have a custom icon override stomping sibling tabs" {
@@ -540,12 +538,12 @@ Describe "SmartPSTabs Test Suite" {
             }
         }
 
-        It "restore_windows.ps1 launches agy tabs with -p Antigravity and powershell tabs with -p Windows PowerShell" {
+        It "restore_windows.ps1 launches all tabs with -p Windows PowerShell" {
             $restoreScript = "C:\Users\maaya\.gemini\antigravity-cli\saved_sessions\restore_windows.ps1"
             (Test-Path $restoreScript) | Should Be $true
             $content = Get-Content $restoreScript -Raw
-            $content | Should Match 'if \(\$tab\.type -eq "agy"\) \{\s*\$wtArgs \+= "Antigravity"'
             $content | Should Match '\$wtArgs \+= "Windows PowerShell"'
+            $content | Should Not Match '\$wtArgs \+= "Antigravity"'
         }
 
         It "Sync-WindowsTerminalProfileIcon preserves profile isolation without modifying Windows PowerShell" {

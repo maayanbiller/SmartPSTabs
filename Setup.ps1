@@ -225,7 +225,7 @@ if (Test-Path $wtPackagePath) {
         . (Join-Path $moduleSource "Private\IconHelper.ps1")
         $agyLogo = Resolve-SmartPSTabsIconPath -IconIdentifier "antigravity-logo"
         $null = Sync-WindowsTerminalProfileIcon -IconPath $agyLogo
-        Write-Step "OK" "Configured official Antigravity icon in Windows Terminal settings.json ($agyLogo)"
+        Write-Step "OK" "Cleaned Windows Terminal profiles in settings.json (removed dedicated Antigravity profile)"
     } catch {
         Write-Step "WARN" "Could not sync icon to settings.json: $($_.Exception.Message)"
     }

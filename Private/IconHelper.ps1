@@ -224,35 +224,11 @@ function Sync-WindowsTerminalProfileIcon {
             }
         }
 
-        # 2. Ensure dedicated 'Antigravity' profile exists with official icon
-        $agyProfile = $settings.profiles.list | Where-Object { $_.name -eq "Antigravity" } | Select-Object -First 1
-        if (-not $agyProfile) {
-            $newAgyProfile = [PSCustomObject]@{
-                guid        = "{a7b8c9d0-1234-4ef0-9abc-def012345678}"
-                name        = "Antigravity"
-                commandline = "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
-                icon        = $agyLogoPath
-                tabColor    = "#BD93F9"
-                hidden      = $false
-            }
-            $settings.profiles.list += $newAgyProfile
+        # 2. Remove any dedicated 'Antigravity' profile so the Windows Terminal profile dropdown stays clean
+        $filtered = @($settings.profiles.list | Where-Object { $_.name -ne "Antigravity" -and $_.guid -ne "{a7b8c9d0-1234-4ef0-9abc-def012345678}" })
+        if ($filtered.Count -ne $settings.profiles.list.Count) {
+            $settings.profiles.list = $filtered
             $needsWrite = $true
-        } else {
-            if ($agyProfile.icon -ne $agyLogoPath) {
-                $agyProfile.icon = $agyLogoPath
-                $needsWrite = $true
-            }
-            if ($agyProfile.tabColor -ne "#BD93F9") {
-                $agyProfile.tabColor = "#BD93F9"
-                $needsWrite = $true
-            }
-            if ($agyProfile.PSObject.Properties['environment'] -and $agyProfile.environment.PSObject.Properties['SMARTPSTABS_IS_AGY']) {
-                $agyProfile.environment.PSObject.Properties.Remove('SMARTPSTABS_IS_AGY')
-                if (-not $agyProfile.environment.PSObject.Properties.Count) {
-                    $agyProfile.PSObject.Properties.Remove('environment')
-                }
-                $needsWrite = $true
-            }
         }
 
         if (-not $needsWrite) {
